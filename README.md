@@ -7,6 +7,8 @@ invitation to [NURD AND NEW 2026](https://nurdspace.nl/NURD_AND_NEW_2026),
 work, a door that opens and a bar that is a rainbow: 2 minutes and 46 seconds,
 one song. Bring your own chaos.
 
+Watch it: <https://youtu.be/iUvvBAsbQ5g>
+
 ## What is in it
 
 - The space to its real floor plan, from its own
