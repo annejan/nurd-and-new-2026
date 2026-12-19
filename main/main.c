@@ -354,6 +354,22 @@ static void phase_end(phase_t* p) {
     tpk_sdlog_flush();
 }
 
+// The volume the launcher has, for the speaker or for headphones; 75 when it
+// was never set (its own settings: nvs, "system")
+static int launcher_volume(void) {
+    bool         phones = false;
+    nvs_handle_t h;
+    uint8_t      v = 75;
+    bsp_input_read_action(BSP_INPUT_ACTION_TYPE_AUDIO_JACK, &phones);
+    if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, phones ? "hp.volume" : "speaker.volume", &v);
+        nvs_close(h);
+    }
+    if (v > 100) v = 100;
+    ESP_LOGI(TAG, "Volume %u, as the launcher has it for the %s", v, phones ? "headphones" : "speaker");
+    return v;
+}
+
 // The music's reader: keeps the ring of file blocks full, from the card
 static void music_task(void* arg) {
     (void)arg;
@@ -537,7 +553,7 @@ void app_main(void) {
         }
         if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(music_fill) == ESP_OK) {
             audio_on = true;
-            tpk_audio_set_volume(50);  // the badge's default; an unattended run turns it down below
+            tpk_audio_set_volume(launcher_volume());  // an unattended run turns it down below
         }
         ESP_LOGI(TAG, "Music: %lu ms, %s", (unsigned long)music_length_ms(), audio_on ? "playing" : "no audio");
     } else {
