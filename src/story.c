@@ -187,7 +187,7 @@ static void newcomer_place(float t) {
 static void who_street(float t) {
     pose_t       p, q;
     float        bell[3];
-    const float  glass[3] = {0.05f, 1.42f, -knock_w[1]};
+    const float  glass[3] = {0.05f, 1.42f, P_GLASS_Z - knock_w[1]};  // the knuckles land on the glass and meet the mirrored ones
     move_place_t at = {0};
     leaf();
     if (t < T_LEAVE) {
