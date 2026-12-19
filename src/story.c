@@ -1313,6 +1313,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
 
     stage_set_t set = {.shadow_from = {L.from[0], L.from[1], L.from[2]}, .shadow = 0.75f, .t = t};
     set_show(&set, pos, N.what);
+    set_screens(t, pos, N.what);
     const int   fire = shot->light == L_FIRE || shot->light == L_AFTER || shot->light == L_CARD;
     const float num = t >= T_COUNT && t < T_MIDNIGHT ? expf(-fmodf(t - T_COUNT, T_COUNT_STEP) * 5) : N.kick;
     const float kb  = L.kb + L.beat * num + (shot->light == L_NIGHT ? 0.10f * N.door : 0);

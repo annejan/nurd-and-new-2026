@@ -35,7 +35,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE RENDER_PROBE)
 
 # The renderer: float math without errno or strict IEEE order, so floorf,
 # ceilf, sqrtf and fminf are instructions, not library calls
-set_source_files_properties("../src/stage.c" "../src/story.c" "../src/crew.c" "../src/moves.c" PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only")
+set_source_files_properties("../src/stage.c" "../src/story.c" "../src/set.c" "../src/crew.c" "../src/moves.c" PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only")
 
 # The 3D picture's size: NURDNEW_W and NURDNEW_H in the environment at
 # build time (default 400x240, which the PPA scales 2x to the panel)

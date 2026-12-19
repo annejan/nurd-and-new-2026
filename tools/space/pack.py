@@ -8,7 +8,8 @@ Exposure and colour are settled here, so a change of them needs no new bake.
 The sky is painted here too: stars, a small moon, far houses and bare trees.
 
 Layout: the pony project's PCS3 (little endian, everything 64-byte aligned)
-with two changes, in a chunk's last whole number and after the lanterns:
+with three changes, in a chunk's last whole number and, after the lanterns,
+the openings and the screens:
     "PCS3", u32 textures, chunks, cards (none here), bulbs, lanterns
     per texture: u32 w, h, levels, bits, offset[6]
     per chunk:   u32 vertices' offset, triangles' offset, nv, nt, texture,
@@ -21,8 +22,14 @@ with two changes, in a chunk's last whole number and after the lanterns:
     three openings (6 f32 each: the axis the wall stands across, 0 or 2; its
     face to the zone before and to the zone after; from, to; how high): the
     door, the hall's opening, the desk room's door, in the demo's axes
+    u32 screens; per screen: u32 what it shows (screen_places()), x, y, w, h: its
+                 rectangle in texture 6, in texels of level 0; f32 its
+                 middle[3], and [3] the way it faces, in the demo's axes
 Textures: 0 the street, 1 all that is inside, 2 3 4 the bar with the hue of its LEDs
-turned by 0, 120 and 240 degrees, 5 the sky (16 bits).
+turned by 0, 120 and 240 degrees, 5 the sky (16 bits), 6 the screens on the
+desks and the arcade machine's: empty here, src/set.c draws in it while the
+demo runs. Their surfaces are taken out of the room's chunks; what bake.py made
+of them stays in the room's picture, where nothing looks at it.
 """
 
 import os
@@ -48,6 +55,8 @@ MOST_VERTS = 1400  # src/stage.c turns a chunk's vertices in a table of STAGE_VE
 # far down the picture. Most of its rows are for where the houses and trees are.
 LAT = ([90.0, 40.0, -3.0, -15.0], [0.0, 0.20, 0.94, 1.0])
 SKY_SIZE = (2048, 384)
+SCREEN = (64, 40)  # texels of a screen that moves; src/set.c has the same numbers
+SCREEN_LEVELS = 4  # the smallest is 8 x 5 a screen
 
 
 def sky_row(deg, h):
@@ -449,6 +458,50 @@ def sky_chunks(tex, w, h):
         chunk(np.array(c, np.float32), np.array(u, np.float32), tex, SKY, 1, Z_STREET, 1.0)
 
 
+# ---------------------------------------------------------------- the screens that move
+
+def screen_places():
+    """For each: its lower left corner as who looks at it sees it, the way to
+    the right and the way up, as scene.py has them (the parts "screens" and
+    "arcade"). The order is what they show: seats 0 to 5, the arcade machine."""
+    out = []
+    mid, z = (P.DESKS[0] + P.DESKS[1]) / 2, P.DESK_Z + 0.11
+    for x, y, _ in P.SEATS:
+        s = -1 if x < mid else 1
+        out.append(((mid + s * 0.25, y - s * 0.27, z), (0, s * 0.54, 0), (0, 0, 0.33)))
+    x0 = P.ROOM[0] + 0.02
+    k = (P.ARCADE[0] - x0) * 2 / 0.70
+    out.append(((x0 + 0.42 * k, P.ARCADE[1] - 0.33, 1.08), (0, 0.66, 0), (-0.12 * k, 0, 0.44)))
+    return np.array(out, np.float64)
+
+
+def take_screens(Z, tex):
+    """Takes the screens' triangles out of the room `Z` and makes chunks of
+    them with the texture of the screens; returns the list for the file."""
+    co = Z["co"][Z["tri"]].astype(np.float64)
+    gone, out, parts = np.zeros(len(co), bool), [], {}
+    for i, (o, u, v) in enumerate(screen_places()):
+        a, b = (co - o) @ u / (u @ u), (co - o) @ v / (v @ v)
+        n = np.cross(u, v)
+        n /= np.linalg.norm(n)
+        on = (np.abs((co - o) @ n) < 2e-3) & (a > -0.01) & (a < 1.01) & (b > -0.01) & (b < 1.01)
+        t = np.nonzero(on.all(1))[0]
+        area = np.linalg.norm(np.cross(co[t, 1] - co[t, 0], co[t, 2] - co[t, 0]), axis=1).sum() / 2
+        assert abs(area / np.linalg.norm(np.cross(u, v)) - 1) < 0.01, f"screen {i} is not where screen_places() has it"
+        assert not Z["cut"][t].any() and not Z["fine"][t].any() and (Z["mode"][t] == OPAQUE).all()
+        x, y = i % 2 * SCREEN[0], i // 2 * SCREEN[1]
+        uv = np.stack([x + a[t].clip(0, 1) * SCREEN[0], y + (1 - b[t].clip(0, 1)) * SCREEN[1]], -1)
+        gone[t] = True
+        parts.setdefault((tuple(np.sign(n.round(2))), int(Z["group"][t[0]])), []).append((Z["co"][Z["tri"]][t], uv, SCREEN[0] * SCREEN[1] / area))
+        c = o + (u + v) / 2
+        out.append((i, x, y, *SCREEN, c[0], c[2], c[1], n[0], n[2], n[1]))
+    for (_, group), q in parts.items():  # those that face one way are seen together
+        chunk(np.concatenate([p[0] for p in q]), np.concatenate([p[1] for p in q]).astype(np.float32), tex, OPAQUE, 0, group, float(np.sqrt(np.mean([p[2] for p in q]))))
+    for k in ("tri", "uv", "tex", "mode", "two", "fine", "group", "cut"):
+        Z[k] = Z[k][~gone]
+    return out
+
+
 # ---------------------------------------------------------------- the file
 
 def main(src, dst):
@@ -475,6 +528,10 @@ def main(src, dst):
         led = lit["bar"]["led%d" % turn] * fade
         texture(show(lit["bar"]["base"] + led * LED_BASE, e[0]), show(lit["bar"]["party"] + led * LED, e[1], LED_SAT), mask["bar"], LEVELS)
     tk = texture(paint_sky(G["moon"], *SKY_SIZE), levels=1)
+    sw, sh = SCREEN[0] * 2, SCREEN[1] * ((len(screen_places()) + 1) // 2)
+    textures.append((sw, sh, SCREEN_LEVELS, 32, [put(bytes((sw >> l) * (sh >> l) * 4)) for l in range(SCREEN_LEVELS)]))
+    Z["room"] = {k: Z["room"][k] for k in ("co", "tri", "uv", "tex", "mode", "two", "fine", "group", "cut")}
+    screens = take_screens(Z["room"], tk + 1)
 
     # where the chunks are cut: x, y in Blender's axes
     cells = {"street": ([P.BUILDING[0], P.WINDOWS[0][0] - 0.3, P.RAIN_PIPES[0] + 0.2, P.WINDOWS[5][0] - 0.2, P.BUILDING[1]], [P.PAVEMENT_Y]),
@@ -491,7 +548,7 @@ def main(src, dst):
 
     head = struct.pack("<4s5I", b"PCS3", len(textures), len(chunks), 0, len(G["bulbs"]), len(G["lanterns"]))
     body = bytearray()
-    n_head = len(head) + len(textures) * 40 + len(chunks) * 48 + len(G["bulbs"]) * 16 + len(G["lanterns"]) * 12 + 3 * 24
+    n_head = len(head) + len(textures) * 40 + len(chunks) * 48 + len(G["bulbs"]) * 16 + len(G["lanterns"]) * 12 + 3 * 24 + 4 + len(screens) * 44
     base = (n_head + 63) // 64 * 64
     for w_, h_, l, bits, off in textures:
         body += struct.pack("<4I6I", w_, h_, l, bits, *[o + base for o in off], *([0] * (6 - len(off))))
@@ -504,6 +561,9 @@ def main(src, dst):
     body += struct.pack("<6f", 2, 0.0, P.HALL[2], P.DOOR_X[0], P.DOOR_X[1], P.DOOR_Z)
     body += struct.pack("<6f", 2, P.HALL[3], P.ROOM[2], *P.HALL_OPENING)
     body += struct.pack("<6f", 0, P.ROOM[0], P.DESK_ROOM[1], *P.DESK_DOOR)
+    body += struct.pack("<I", len(screens))
+    for q in screens:
+        body += struct.pack("<5I6f", *q)
     out = head + bytes(body)
     assert len(out) == n_head
     out += bytes(base - n_head) + bytes(blob)

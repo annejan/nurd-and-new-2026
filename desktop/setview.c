@@ -8,11 +8,15 @@
 //   setview --view NAME --shot out.ppm
 //   setview --sheet DIR
 //   setview --bench
+//   setview --screens DIR [--time T]
 //
 // --cam: from where, and at what it looks, in the demo's axes (y up, z to
 // the north). --ka, --kb: the two groups of light (src/set.h). --hue: the
 // bar's LEDs, 0 to 2. --small: 320 x 192. --view: one of the views of
-// --list. --sheet: all of them as set-NAME.ppm. --bench: times them.
+// --list. --sheet: all of them as set-NAME.ppm. --bench: times them, and
+// set_screens. --time T: the screens as they are at T seconds of the film.
+// --screens: the screens' texture itself at T, its light as it is, into
+// DIR/screens.ppm.
 // More: --shut (the door is shut: the other side is not drawn), --all
 // (every chunk), --noroof, --set FILE. Without --shot: a window; the arrows
 // turn, W A S D walk, R F rise and sink, H the hue, B the party's light,
@@ -109,6 +113,7 @@ static uint64_t clock_us(void) {
 
 static uint16_t fb[DEMO_W * DEMO_H];
 static int      small;
+static float    now;  // seconds of the film, for the screens
 
 // `turn`: radians more to the right, for the bench
 static void picture(const view_t* v, float turn) {
@@ -116,6 +121,7 @@ static void picture(const view_t* v, float turn) {
     stage_set_t set = {.ka = {v->ka, v->ka, v->ka}, .kb = {v->kb, v->kb, v->kb}, .sky = {1, 1, 1}};
     set_bar_hue(v->hue);
     set_show(&set, v->eye, v->what);
+    set_screens(now, v->eye, v->what);
     const stage_frame_t f = {
         .cam = {.pos = {v->eye[0], v->eye[1], v->eye[2]}, .yaw = atan2f(dx, dz) + turn, .pitch = atan2f(dy, sqrtf(dx * dx + dz * dz)), .focal = v->focal},
         .set = &set,
@@ -123,6 +129,29 @@ static void picture(const view_t* v, float turn) {
         .h = small ? 192 : 0,
     };
     stage_draw(fb, &f);
+}
+
+static int write_screens(const char* dir) {
+    static const float at[3] = {0, 0, 0};
+    stage_set_t        set = {0};
+    char               path[512];
+    set_show(&set, at, SET_ALL);
+    set_screens(now, NULL, SET_ALL);
+    const stage_tex_t* t = &set.tex[SET_TEX_SCREENS];
+    snprintf(path, sizeof(path), "%s/screens.ppm", dir);
+    FILE* f = fopen(path, "wb");
+    if (f == NULL) {
+        fprintf(stderr, "%s: cannot write it\n", path);
+        return 1;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", t->w, t->h);
+    for (int i = 0; i < t->w * t->h; i++) {
+        const uint32_t c = ((const uint32_t*)t->level[0])[i];
+        const uint8_t  o[3] = {(uint8_t)((c >> 11 & 31) * 255 / 31), (uint8_t)((c >> 21 & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31)};
+        fwrite(o, 1, 3, f);
+    }
+    fclose(f);
+    return 0;
 }
 
 static int write_ppm(const char* path) {
@@ -151,6 +180,29 @@ static int by_size(const void* a, const void* b) {
     return d < 0 ? -1 : d > 0;
 }
 
+// What the moving screens cost: 60 s of film at 30 pictures a second, from
+// where the desks' three and the arcade machine are seen, and all seven at once
+static void bench_screens(void) {
+    static const struct {
+        const char* name;
+        float       eye[3];
+        int         all;
+    } from[4] = {{"the desks from the east", {-1.55f, 1.6f, 3.7f}, 0}, {"the desks from the west", {-5.6f, 1.35f, 3.3f}, 0}, {"the dance floor", {2.35f, 1.9f, 4.75f}, 0}, {"all seven", {0, 0, 0}, 1}};
+    for (int i = 0; i < 4; i++) {
+        enum { PICTURES = 1800, AGAIN = 50 };
+        int            drawn = 0, most = 0;
+        const uint64_t t0 = clock_us();
+        for (int again = 0; again < AGAIN; again++)
+            for (int n = 0; n < PICTURES; n++) {
+                const int k = set_screens(46 + n / 30.0f, from[i].all ? NULL : from[i].eye, 0);
+                drawn += k;
+                if (n > 0 && k > most) most = k;
+            }
+        const double us = (double)(clock_us() - t0);
+        printf("BENCH set_screens, %-24s %.2f us a picture, %.2f us a screen, %.2f screens a picture, at most %d\n", from[i].name, us / PICTURES / AGAIN, us / drawn, (double)drawn / PICTURES / AGAIN, most);
+    }
+}
+
 // Each view for a while, with the camera a little to and fro. The mean is
 // what the task asks for; the median says the same when others use the
 // machine too. SET_METER=1: where the time goes, for each core.
@@ -168,6 +220,7 @@ static void bench(void) {
         meter_reset();
         for (int n = -40; n < FRAMES; n++) {
             const float    turn = 0.06f * sinf(n * 0.05f);
+            now = 60 + n / 30.0f;
             const uint64_t t0 = clock_us();
             picture(&views[i], turn);
             const uint64_t t1 = clock_us();
@@ -193,7 +246,7 @@ static void bench(void) {
 
 int main(int argc, char** argv) {
     view_t      v = {"cam", {P_DOOR_X0, 1.6f, -6.0f}, {P_DOOR_X0 - 2.0f, 1.4f, 0}, 1.0f, 1, 0, 0, SET_DOOR_OPEN};
-    const char *shot = NULL, *dir = NULL, *file = "data/story/set.bin";
+    const char *shot = NULL, *dir = NULL, *screens = NULL, *file = "data/story/set.bin";
     int         do_bench = 0, shut = 0, more = 0;
     place_views();
     for (int i = 1; i < argc; i++) {
@@ -218,6 +271,8 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--kb") == 0) v.kb = (float)atof(b), i++;
         else if (strcmp(a, "--hue") == 0) v.hue = atoi(b), i++;
         else if (strcmp(a, "--shot") == 0) shot = b, i++;
+        else if (strcmp(a, "--time") == 0) now = (float)atof(b), i++;
+        else if (strcmp(a, "--screens") == 0) screens = b, i++;
         else if (strcmp(a, "--sheet") == 0) dir = b, i++;
         else if (strcmp(a, "--set") == 0) file = b, i++;
         else if (strcmp(a, "--small") == 0) small = 1;
@@ -231,7 +286,7 @@ int main(int argc, char** argv) {
                        views[k].at[0], views[k].at[1], views[k].at[2], views[k].ka, views[k].kb, views[k].hue);
             return 0;
         } else {
-            fprintf(stderr, "setview --cam x,y,z,ax,ay,az [--focal F] [--ka A] [--kb B] [--hue N] [--small] --shot out.ppm | --view NAME | --sheet DIR | --bench | --list\n");
+            fprintf(stderr, "setview --cam x,y,z,ax,ay,az [--focal F] [--ka A] [--kb B] [--hue N] [--small] --shot out.ppm | --view NAME | --sheet DIR | --screens DIR | --bench | --list; with each --time T\n");
             return 1;
         }
     }
@@ -253,9 +308,11 @@ int main(int argc, char** argv) {
     meter_start();
 
     if (do_bench) {
+        bench_screens();
         bench();
         return 0;
     }
+    if (screens != NULL) return write_screens(screens);
     if (dir != NULL) {
         for (int i = 0; i < VIEWS; i++) {
             char path[512];
@@ -302,6 +359,7 @@ int main(int argc, char** argv) {
         v.eye[0] += step * (go * sinf(yaw) + side * cosf(yaw)), v.eye[2] += step * (go * cosf(yaw) - side * sinf(yaw));
         v.eye[1] += step * (float)(key[SDL_SCANCODE_R] - key[SDL_SCANCODE_F]);
         v.at[0] = v.eye[0] + sinf(yaw) * cosf(pitch), v.at[1] = v.eye[1] + sinf(pitch), v.at[2] = v.eye[2] + cosf(yaw) * cosf(pitch);
+        now = SDL_GetTicks() / 1000.0f;
         picture(&v, 0);
         SDL_UpdateTexture(txt, NULL, fb, w * 2);
         SDL_RenderCopy(ren, txt, NULL, NULL);

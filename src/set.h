@@ -27,14 +27,16 @@ enum {
     SET_TEX_BAR_1,   // the same with the LEDs' hue turned 120 degrees
     SET_TEX_BAR_2,   // and 240 degrees
     SET_TEX_SKY,     // 16 bits: the night sky, far houses, bare trees
+    SET_TEX_SCREENS,  // the screens on the desks and the arcade machine's: set_screens() draws in it
     SET_TEXTURES
 };
 #define SET_HUES     3
 #define SET_BULBS    96
 #define SET_LANTERNS 8
 
-// The blob stays in memory, 64-byte aligned; it is written to once (the
-// triangles are paired). 0, or -1 with a message in set_error()
+// The blob stays in memory, 64-byte aligned; it is written to: once here (the
+// triangles are paired), and by set_screens() while it plays. 0, or -1 with a
+// message in set_error()
 int         set_load(uint8_t* blob, size_t size);
 const char* set_error(void);
 int         set_ready(void);
@@ -69,6 +71,17 @@ void set_show(stage_set_t* s, const float eye[3], int what);
 int set_sees(const float eye[3], const float centre[3], float radius, int what);
 // The same with the door open
 int set_through_door(const float eye[3], const float centre[3], float radius);
+
+// What the screens on the desks and the arcade machine show at `t` seconds:
+// code, a terminal, an oscilloscope, a wire cube, the letters NURD on the
+// song's beat, a game that plays itself. Call it once a picture, on one core,
+// before stage_draw, with the eye and `what` of set_show. It draws into the
+// screens' texture those that have changed since they were last drawn and that
+// can be seen from `eye` (it does not ask whether the eye looks that way): each
+// of them changes 10 to 12 times a second, the desks' by turns. The same t
+// gives the same picture, also when t jumps. eye NULL: all of them. Without any
+// call they show t = 0. Returns how many it has drawn.
+int set_screens(float t, const float eye[3], int what);
 
 // The LEDs under the bar's edge: hue 0, 1 or 2 (120 degrees a step). Takes
 // hold at the next set_show. Most of their light is in B, a part is in A, so

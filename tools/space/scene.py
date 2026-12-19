@@ -794,7 +794,8 @@ def pic_cabinet(drawers, colour):
 
 def pic_arcade(part):
     """Our own machine, of no make: blocks and a small boat among the stars;
-    stripes over it."""
+    stripes over it. The picture on its screen only lights the machine: the
+    demo shows the game of src/set.c."""
     if part == "marquee":
         im = Image.new("RGB", (180, 64))
         d = ImageDraw.Draw(im)
@@ -882,7 +883,9 @@ def pic_drawers(seed):
 
 
 def pic_screen(kind, seed=0):
-    """What a monitor shows: 216 x 132."""
+    """What a monitor shows: 216 x 132. It lights the desk and the one who sits
+    there in the bake; the demo shows what src/set.c draws in its place
+    (pack.py, screen_places(): change the screens' places there too)."""
     w, h = 216, 132
     r = random.Random(seed)
     if kind == "terminal":
