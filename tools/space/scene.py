@@ -70,7 +70,8 @@ F0, F1 = P.FASCIA_Z
 FR = 0.06  # a door frame's width
 QX0, QX1 = P.DOOR22_X
 WP0, WP1 = P.WINDOWS[0][1], P.WINDOWS[3][0]  # between the two windows beside the door all is white boards
-NICHE = 0.13  # how deep the curtains hang behind the wall's face
+NICHE = 0.27  # how deep the curtains hang behind the wall's face: well behind the glass, so that it reads as glass
+FRAME = 0.11  # how deep the window frames are
 GX0, GX1 = -17.0, 24.0  # the street's ends
 FAR_Y = P.ROAD_Y - 2.1  # the far pavement's end
 KERB = 0.14
@@ -1277,9 +1278,11 @@ def window(p, x0, x1, panes, white, dark, sill, brick, glow, sill_x=None, y_of=l
             faces = faces.translate(str.maketrans("xXyY", "yYXx"))
         p.box(min(ax, bx_), max(ax, bx_), min(ay, by), max(ay, by), z0, z1, m, faces)
 
-    w, f0, f1 = POST, 0.0, NICHE - 0.02  # the frames lie in the wall's face: a step of 2 cm is less than a pixel, it flickers
+    w, f0, f1 = POST, 0.0, FRAME  # the frames lie in the wall's face: a step of 2 cm is less than a pixel, it flickers
     bx(x0 - 0.002, x0, f1, NICHE, WZ0, WZ1, white, "X")  # the niche's sides behind the frames: on the hole's edges, no slit
     bx(x1, x1 + 0.002, f1, NICHE, WZ0, WZ1, white, "x")
+    bx(x0, x1, f1, NICHE, WZ0 - 0.002, WZ0, white, "Z")  # its floor and its ceiling
+    bx(x0, x1, f1, NICHE, WZ1, WZ1 + 0.002, white, "z")
     if head:
         bx(x0, x1, 0, NICHE, WZ1, F0, white, "y")
     s0, s1 = sill_x or (x0 - 0.04, x1 + 0.04)

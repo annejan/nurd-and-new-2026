@@ -122,6 +122,7 @@ typedef struct {
     float         z;         // where the plane is
     stage_chunk_t panes;     // STAGE_GLASS, in front of what hangs behind them; only where they are seen is there a mirror
     float         strength;  // how much of the mirrored actors shows, 0 to 1
+    float         sheen;     // of two slanting streaks, which go along with the eye; 0 to 1
     uint32_t      mirrors;   // a bit for each of the frame's actors: this one is mirrored
     const render_particle_t* glints;  // lights in the panes, placed behind the plane; filled by nglints()
     int (*nglints)(void);    // called after sparks(), on the same core; at most 160 show

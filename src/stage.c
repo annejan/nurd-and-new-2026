@@ -1244,6 +1244,39 @@ DRAW(draw_actor, K_ACTOR, 0)
 DRAW(draw_small, K_SMALL, 0)
 DRAW(draw_pane, K_GLASS, 0)
 
+// What tells the eye that there is glass: pale streaks on it, which move when
+// the camera does, half as fast as what is on the glass
+static HOT void sheen(core_t* k, int tx0, int ty0) {
+    const float    sx = 1.0f / (S.f->cam.focal * HALF_W), gap = S.glass->z - S.f->cam.pos[2], most = S.glass->sheen * 32;
+    const uint32_t pale = (0xDF1Eu | 0xDF1Eu << 16) & NIGHT;
+    for (int y = 0; y < TILE_H; y++) {
+        const int32_t* g  = k->gdepth + y * TILE_W;
+        uint16_t*      cp = k->colour + y * TILE_W;
+        const float    v  = (HALF_H - (float)(ty0 + y) - 0.5f) * sx;
+        for (int x = 0; x < TILE_W; x += 8) {
+            int seen = 0;
+            for (int i = 0; i < 8; i++) seen |= g[x + i] != NO_GLASS;
+            if (!seen) continue;
+            const float u  = ((float)(tx0 + x) + 4 - HALF_W) * sx, dz = S.R[0][2] * u + S.R[1][2] * v + S.R[2][2];
+            if (dz < 0.02f) continue;
+            const float dx = (S.R[0][0] * u + S.R[1][0] * v + S.R[2][0]) / dz, dy = (S.R[0][1] * u + S.R[1][1] * v + S.R[2][1]) / dz;
+            // across the streaks, in metres: where the eye looks through the glass, and which way
+            const float at = S.f->cam.pos[0] * 0.5f + dx * gap - (S.f->cam.pos[1] * 0.5f + dy * gap) * 0.55f + 64;
+            const float q  = at * (1 / 1.55f), f = q - (float)(int)q;
+            const float s1 = 1 - fabsf(f - 0.32f) * (1 / 0.16f), s2 = 1 - fabsf(f - 0.60f) * (1 / 0.05f);
+            const float s  = maxf(maxf(s1, s2 * 0.7f), 0.0f);
+            const float am = minf(s * 1.6f, 1) * most;
+            for (int i = 0; i < 8; i++) {
+                if (g[x + i] == NO_GLASS) continue;
+                const uint32_t a = (uint32_t)(am + (float)S.dots[y & 3][(x + i) & 3].dk * (1 / 64.0f));
+                if (a == 0) continue;
+                const uint32_t p = (cp[x + i] | (uint32_t)cp[x + i] << 16) & NIGHT, o = ((p * (32 - a) + pale * a) >> 5) & NIGHT;
+                cp[x + i]        = (uint16_t)(o | o >> 16);
+            }
+        }
+    }
+}
+
 // The panes of this tile, who is mirrored in them, and that over the picture
 static HOT void draw_glass(core_t* k, int tile, int tx0, int ty0) {
     memset(k->gdepth, NO_GLASS & 255, TILE_W * TILE_H * 4);
@@ -1263,6 +1296,7 @@ static HOT void draw_glass(core_t* k, int tile, int tx0, int ty0) {
         }
     }
     k->depth = depth, k->colour = colour;
+    if (S.glass->sheen > 0) sheen(k, tx0, ty0);
     if (!any) return;
     const uint32_t a = (uint32_t)(S.glass->strength * 32 + 0.5f), b = 32 - a;
     for (int i = 0; i < TILE_W * TILE_H; i++) {

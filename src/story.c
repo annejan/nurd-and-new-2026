@@ -1140,7 +1140,7 @@ static int all_glints(void) {
     if (t > T_LIGHT && t < T_DOOR + 1) {  // a light in the curtain: somebody comes. Many soft ones: one alone is a ball
         const float k = 0.17f * smooth(T_LIGHT, T_LIGHT + 0.12f, t) * (1 - smooth(T_DOOR - 0.6f, T_DOOR, t));
         for (int i = 0; i < 8; i++) {
-            glint_at(0.95f + 0.45f * (i % 4), 1.20f + 0.75f * (i / 4), P_GLASS_Z + 0.02f, 0.95f, rgbf(1, 0.80f, 0.42f), k);
+            glint_at(0.95f + 0.45f * (i % 4), 1.20f + 0.75f * (i / 4), P_GLASS_Z + 0.03f, 0.95f, rgbf(1, 0.80f, 0.42f), k);
             if (k > 0.01f) glint[nglint - 1].strength |= STAGE_LIT;
         }
     }
@@ -1156,7 +1156,7 @@ static void     windows(stage_glass_t* g, const stage_tex_t* tex, float strength
         const int    c = i & 3;
         pane_v[i][0] = q[c == 1 || c == 2], pane_v[i][1] = q[2 + (c >> 1)], pane_v[i][2] = P_GLASS_Z, pane_q[i] = (uint16_t)i;
     }
-    *g = (stage_glass_t){.z = P_GLASS_Z, .strength = strength, .glints = glint, .nglints = all_glints};
+    *g = (stage_glass_t){.z = P_GLASS_Z, .strength = strength, .sheen = 0.20f, .glints = glint, .nglints = all_glints};
     g->panes = (stage_chunk_t){.verts = pane_v[0], .quads = pane_q, .nv = (uint16_t)(n * 4), .nq = (uint16_t)n, .tex = tex, .density = 1, .mode = STAGE_GLASS, .two_sided = 1};
     for (int i = 0; i < nhere; i++)
         if (who_here[i] < PEOPLE && here[i]->pos[2] < P_GLASS_Z) g->mirrors |= 1u << i;
@@ -1264,7 +1264,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
 
     // What moves is lit here. The lamps come from above and from the camera's
     // side, so that faces show; the party's or the fireworks' light from L.from
-    float         mirror_k = 0.34f;
+    float         mirror_k = 0.19f;
 #ifndef ESP_PLATFORM
     if (getenv("STORY_GLASS")) mirror_k = (float)atof(getenv("STORY_GLASS"));
 #endif
