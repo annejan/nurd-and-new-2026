@@ -1,0 +1,28 @@
+{
+  "name": "NURD AND NEW 2026",
+  "description": "The invitation to NURD AND NEW 2026, the new year's week of NURDspace in Wageningen (28 December - 3 January): a real-time 3D story with a song. Its data loads from /sd/nurdnew on the SD card.",
+  "repository_url": "",
+  "categories": [
+    "demos"
+  ],
+  "version": "0.1.0",
+  "icon": {
+    "16x16": "icon16.png",
+    "32x32": "icon32.png",
+    "64x64": "icon64.png"
+  },
+  "author": "Anne Jan Brouwer",
+  "license_type": "MIT AND CC0-1.0 AND OFL-1.1",
+  "license_file": "LICENSE",
+  "application": [
+    {
+      "targets": [
+        "tanmatsu"
+      ],
+      "revision": 1,
+      "bsp_version": 2,
+      "type": "appfs",
+      "executable": "nurdnew.bin"
+    }
+  ]
+}

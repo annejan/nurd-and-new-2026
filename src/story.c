@@ -1,0 +1,1409 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: MIT
+//
+// The story of the invitation: who is where and does what, the cameras, the
+// light on the beat, the fireworks, the words. What stands still comes from
+// set.bin (src/set.c), who moves from crew.bin (src/crew.c, src/moves.c).
+//
+// The film is a list of shots, shots[] below. Each has a camera, a light and
+// a function that puts the people there. All of it depends on the time only:
+// any picture can be drawn without the one before it.
+
+#include "story.h"
+
+#include "fastmath.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "crew.h"
+#include "meter.h"
+#include "moves.h"
+#include "overlay.h"
+#include "places.h"
+#include "render.h"
+#include "set.h"
+#include "stage.h"
+#include "story_song.h"  // when the song does what: T_..., and its words
+
+#define PI 3.14159265f
+#define B(n) (SONG_T0 + (n) * BAR)  // when bar n begins
+#define BEAT (BAR / 4)
+
+static char        error[96];
+const char* story_error(void) {
+    return error;
+}
+static int fail(const char* why) {
+    snprintf(error, sizeof(error), "%s", why);
+    return -1;
+}
+
+// ---------------------------------------------------------------- small maths
+
+static float maxf(float a, float b) {  // fmaxf is a call into the library
+    return a > b ? a : b;
+}
+static float minf(float a, float b) {
+    return a < b ? a : b;
+}
+static float clampf(float v, float lo, float hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+static float smooth(float a, float b, float x) {
+    const float t = clampf((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+static float mixf(float a, float b, float t) {
+    return a + (b - a) * t;
+}
+static float frand(uint32_t i, uint32_t salt) {
+    uint32_t h = i * 2654435761u ^ salt * 2246822519u;
+    h          = (h ^ (h >> 15)) * 2246822519u;
+    return ((h ^ (h >> 13)) & 0xFFFF) / 65535.0f;
+}
+static uint16_t rgbf(float r, float g, float b) {
+    r = clampf(r, 0, 1), g = clampf(g, 0, 1), b = clampf(b, 0, 1);
+    return (uint16_t)((uint16_t)(r * 31 + 0.5f) << 11 | (uint16_t)(g * 63 + 0.5f) << 5 | (uint16_t)(b * 31 + 0.5f));
+}
+// The yaw of somebody at x, z who looks at tx, tz
+static float facing(float x, float z, float tx, float tz) {
+    return atan2f(tx - x, tz - z);
+}
+
+// ------------------------------------------------------------ what there is now
+
+// Worked out once a picture, before anything is drawn
+static struct {
+    float t, b;     // seconds, beats
+    float kick;     // 1 on the beat, then falls
+    float fade;     // the whole picture
+    float eye[3];
+    int   what;     // for set_show and set_sees
+    float door;     // 0 shut, 1 open
+    float flash;    // the fireworks' light, 0 to 1
+    float lamps;    // the bulbs on the wire
+    int   party;    // the light goes with the beat
+    int   outside;  // the eye is in the street
+    float ahead[2];  // where it looks, on the ground: x, z
+} N;
+
+static float door_at(float t) {  // how far the green door is open
+    if (t < T_COUNT) return smooth(T_DOOR, T_DOOR + 1.3f, t) * (t < T_DROP);
+    return 1;
+}
+
+// ---------------------------------------------------------------- the people
+
+static const float bell_w[3] = {P_BELL}, hinge_w[2] = {P_DOOR_HINGE}, ring_w[2] = {P_RING}, knock_w[2] = {P_KNOCK}, board_w[3] = {P_BOARD}, zero[3];
+#define DOOR_X      ((P_DOOR_X0 + P_DOOR_X1) * 0.5f)
+#define DESK_DOOR_Z ((P_DESK_DOOR_Z0 + P_DESK_DOOR_Z1) * 0.5f)
+#define SEAT_TO_DESK (P_DESK_X0 - p_seats[0][0])
+#define STOOL_TO_BAR (P_BAR_EDGE0 - p_stools[0][1])
+#define TEND_TO_BAR  (p_bartender[1] - P_BAR_EDGE1)
+#define SOFA_EDGE    (P_SOFA_Z1 - p_sofa[2])
+
+// Who was put there for this picture, in the order of crew_actors
+static int put_who[CREW_COUNT], nput;
+static void put(int who, float x, float y, float z, float yaw, const pose_t* p) {
+    if (nput >= CREW_COUNT) return;
+    put_who[nput++] = who;
+    crew_add(who, x, y, z, yaw, p);
+}
+
+static int leaf_there;
+static void leaf(void) {  // the green door, as far open as it is now
+    if (!leaf_there) put(DOOR, hinge_w[0], 0, hinge_w[1], DOOR_OPEN * N.door, NULL);
+    leaf_there = 1;
+}
+
+static float speed_of(int who) {  // a step on each beat
+    return move_speed(who, BPM / 60);
+}
+
+// The arms of one pose on another: to count while you walk
+static void take_arms(pose_t* p, const pose_t* from, float k) {
+    for (int i = B_ARM_L; i <= B_FORE_R; i++)
+        for (int n = 0; n < 3; n++) p->j[i].a[n] = mixf(p->j[i].a[n], from->j[i].a[n], k);
+}
+
+// N_NEW's backpack goes from the back to a place on the floor. To be called
+// right after N_NEW's crew_add: the pack stays a part of N_NEW.
+static void pack_down(float k, const float to[3], float yaw) {
+    stage_actor_t* const* all;
+    const int             n = crew_actors(&all);
+    if (n == 0 || k <= 0) return;
+    stage_actor_t* a = all[n - 1];
+    float          there[3];
+    crew_local(a->pos[0], a->pos[1], a->pos[2], a->yaw, to, there);
+    const float s = sinf(yaw - a->yaw), c = cosf(yaw - a->yaw);
+    const float R[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+    float(*M)[4]        = a->M[B_PACK];
+    for (int r = 0; r < 3; r++)
+        for (int j = 0; j < 3; j++) M[r][j] = mixf(M[r][j], R[r][j], k);
+    // off the back first and round the side, then down: not through the body
+    const float side = smooth(0.1f, 0.65f, k), down = smooth(0.4f, 1, k);
+    M[0][3] = mixf(M[0][3], there[0], side) - 0.12f * sinf(PI * k);
+    M[1][3] = mixf(M[1][3], there[1], down);
+    M[2][3] = mixf(M[2][3], there[2], side) - 0.30f * sinf(PI * k);
+}
+
+// ---- The one who arrives: from the west along the windows, to the bell, to
+// the window, to the door, and in
+#define T_WALK   B(4)                      // the first step, on a bar line
+#define T_RING   (T_WALK + 12.94f)         // stands at the bell; presses it on the word "Rings"
+#define T_READ   (T_RING + 3.95f)          // after the second time: the paper beside it
+#define T_LEAVE  B(14.25f)                 // gives up on the bell
+#define T_KNOCKS (T_LEAVE + 2.65f)         // at the window, on the word "knock"
+#define QUICK    1.40f                     // how fast he goes there: it is cold
+#define T_LIGHT  39.60f                    // "a light in the curtain"
+#define T_BACK   B(20.0f)                  // to the door
+#define T_ENTER  B(22.0f)                  // goes in
+#define P_WAIT   P_DOOR_X0 - 0.40f, -1.05f
+#define YAW_WAIT 0.75f
+
+static const float q_window[2][2] = {{P_RING}, {P_KNOCK}};
+static const float q_back[2][2]   = {{P_KNOCK}, {P_WAIT}};
+static const float q_in[6][2]     = {{P_WAIT}, {P_DOOR_X1 - 0.30f, -0.45f}, {P_DOOR_X1 - 0.26f, 0.45f}, {P_HALL_X1 - 0.60f, 1.5f}, {DOOR_X + 0.02f, P_HALL_Z1}, {P_ROOM_X0 + 3.0f, P_ROOM_Z0 + 1.6f}};
+static move_place_t new_at;  // where N_NEW is: the camera can go along
+
+static void newcomer_place(float t) {
+    if (t < T_LEAVE) {
+        const move_path_t path = {p_arrive, 3, speed_of(N_NEW), MOVE_ALONG, 0};
+        move_path_at(&path, N_NEW, t - T_WALK, &new_at);
+    } else if (t < T_BACK) {
+        const move_path_t path = {q_window, 2, QUICK, 0, 0};
+        move_path_at(&path, N_NEW, t - T_LEAVE, &new_at);
+    } else if (t < T_ENTER) {
+        const move_path_t path = {q_back, 2, speed_of(N_NEW), 0, YAW_WAIT};
+        move_path_at(&path, N_NEW, t - T_BACK, &new_at);
+    } else {
+        const move_path_t path = {q_in, 6, speed_of(N_NEW), YAW_WAIT, MOVE_ALONG};
+        move_path_at(&path, N_NEW, t - T_ENTER, &new_at);
+    }
+}
+
+#define OPENER N_BEANIE
+static void who_street(float t) {
+    pose_t       p, q;
+    float        bell[3];
+    const float  glass[3] = {0.05f, 1.42f, -knock_w[1]};
+    move_place_t at = {0};
+    leaf();
+    if (t < T_LEAVE) {
+        const move_path_t path = {p_arrive, 3, speed_of(N_NEW), MOVE_ALONG, 0};
+        move_path(&p, &path, N_NEW, t - T_WALK, &at);
+        if (t > T_RING - 0.25f) {
+            crew_local(ring_w[0], 0, ring_w[1], 0, bell_w, bell);
+            move_ring(&q, N_NEW, t - T_RING, bell);
+            pose_mix(&p, &p, &q, smooth(T_RING - 0.25f, T_RING + 0.15f, t) * (1 - smooth(T_READ - 0.05f, T_READ + 0.3f, t)));
+            const float note[3] = {bell_w[0] + 0.06f, bell_w[1] + 0.26f, bell_w[2]};
+            pose_look(&p, N_NEW, at.x, 0, at.z, at.yaw, note, smooth(T_READ - 0.1f, T_READ + 0.15f, t) * (1 - smooth(T_LEAVE - 0.1f, T_LEAVE + 0.15f, t)));
+        } else {  // a look at the ghost in the window
+            const float ghost[3] = {P_GHOST}, by = T_WALK + (ghost[0] - p_arrive[0][0]) / speed_of(N_NEW);
+            pose_look(&p, N_NEW, at.x, 0, at.z, at.yaw, ghost, smooth(by - 2.6f, by - 2.0f, t) * (1 - smooth(by - 0.7f, by - 0.1f, t)));
+        }
+    } else if (t < T_BACK) {
+        const move_path_t path = {q_window, 2, QUICK, 0, 0};
+        move_path(&p, &path, N_NEW, t - T_LEAVE, &at);
+        if (t > T_KNOCKS) {
+            move_knock(&q, N_NEW, t - T_KNOCKS, glass);
+            pose_mix(&p, &p, &q, smooth(T_KNOCKS, T_KNOCKS + 0.2f, t) * (1 - smooth(T_LIGHT - 0.2f, T_LIGHT + 0.1f, t)));
+        }
+        const float door[3] = {DOOR_X, 1.4f, 0};
+        pose_look(&p, N_NEW, at.x, 0, at.z, at.yaw, door, smooth(T_LIGHT + 0.1f, T_LIGHT + 0.4f, t));
+    } else if (t < T_ENTER) {
+        const move_path_t path = {q_back, 2, speed_of(N_NEW), 0, YAW_WAIT};
+        move_path(&p, &path, N_NEW, t - T_BACK, &at);
+        const float face[3] = {DOOR_X, 1.5f, 0.6f};  // the door moves: a start, then a look at who is there
+        move_startle(&q, N_NEW, t - T_DOOR);
+        pose_mix(&p, &p, &q, 0.6f * smooth(T_DOOR + 0.1f, T_DOOR + 0.35f, t) * (1 - smooth(T_DOOR + 0.8f, T_DOOR + 1.1f, t)));
+        pose_look(&p, N_NEW, at.x, 0, at.z, at.yaw, face, smooth(T_DOOR, T_DOOR + 0.4f, t));
+    } else {
+        const move_path_t path = {q_in, 6, speed_of(N_NEW), YAW_WAIT, MOVE_ALONG};
+        move_path(&p, &path, N_NEW, t - T_ENTER, &at);
+    }
+    put(N_NEW, at.x, 0, at.z, at.yaw, &p);
+    if (t < T_DOOR) return;
+    // who opens
+    move_place_t host;
+    float        h[3], door[3];
+    const float  m = smooth(T_DOOR + 1.25f, T_DOOR + 1.55f, t);
+    move_door(&p, OPENER, N.door, &host);
+    if (m > 0) {
+        crew_point(DOOR, D_HANDLE, zero, h);
+        crew_local(host.x, 0, host.z, host.yaw, h, door);
+        move_wave_in(&q, OPENER, t - T_DOOR - 1.25f, door);
+        pose_mix(&p, &p, &q, m);
+        const float face[3] = {at.x, 1.45f, at.z};
+        pose_look(&p, OPENER, host.x, 0, host.z, host.yaw, face, m);
+    }
+    put(OPENER, host.x, 0, host.z, host.yaw, &p);
+}
+
+static void who_nobody(float t) {
+    (void)t;
+    leaf();
+}
+
+// ---- The space
+static void on_stool(int who, int stool, float t, const float* look, float k, float mate) {
+    pose_t p;
+    move_sit_stool(&p, who, t, STOOL_TO_BAR);
+    if (who == N_NEW) pose_pack(&p, 0);
+    if (mate > 0) pose_mate(&p, who, mate, 0.15f);
+    if (look) pose_look(&p, who, p_stools[stool][0], 0, p_stools[stool][1], 0, look, k);
+    put(who, p_stools[stool][0], 0, p_stools[stool][1], 0, &p);
+}
+static void tender(float t, float x, const float* look, float k) {
+    pose_t p;
+    move_tend(&p, N_TAIL, t, TEND_TO_BAR);
+    if (look) pose_look(&p, N_TAIL, x, 0, p_bartender[1], p_bartender[2], look, k);
+    put(N_TAIL, x, 0, p_bartender[1], p_bartender[2], &p);
+}
+
+// Coming in: the bar, and who sits there looks round
+static void who_come_in(float t) {
+    who_street(t);
+    const float face[3] = {new_at.x, 1.5f, new_at.z}, k = smooth(T_SPACE + 0.3f, T_SPACE + 0.8f, t);
+    on_stool(N_BEARD, 1, t, face, k, 0);
+    on_stool(N_BLUE, 2, t + 3, face, k * 0.8f, 0);
+    tender(t - T_SPACE + 5.6f, p_bartender[0] - 1.0f, face, k);
+}
+
+// All at the desks; the newcomer in the doorway
+// Who sits where. The one who opens the door leaves his chair; two are at the bar
+static const int8_t at_desk[6] = {OPENER, N_PHONES, N_SHORT, -1, N_TALL, -1};
+static void desk(int seat, float t, const float* look, float k) {
+    pose_t       p, q;
+    const float* s = p_seats[seat];
+    const int    who = at_desk[seat];
+    if (who < 0 || (who == OPENER && t > T_DOOR)) return;
+    move_sit_type(&p, who, t, N.b, SEAT_TO_DESK, P_KEYS);
+    if (look) {
+        if (who != OPENER) move_cheer(&q, who, N.b);  // hello!
+        else move_startle(&q, who, 0.45f);            // what was that?
+        take_arms(&p, &q, k * (who == OPENER ? 0.6f : 0.9f));
+        pose_look(&p, who, s[0], 0, s[1], s[2], look, k);
+    }
+    put(who, s[0], 0, s[1], s[2], &p);
+}
+#define T_HELLO B(26)
+static void who_desks_guest(float t) {
+    static const float q[2][2] = {{P_ROOM_X0 + 0.8f, DESK_DOOR_Z}, {P_DESK_ROOM_X1 - 0.55f, DESK_DOOR_Z}};
+    const move_path_t  path = {q, 2, speed_of(N_NEW), MOVE_ALONG, -PI / 2};
+    move_place_t       at;
+    pose_t             p, r;
+    move_path(&p, &path, N_NEW, t - T_HELLO + 0.5f, &at);
+    move_wave_in(&r, N_NEW, t - T_HELLO, NULL);
+    pose_mix(&p, &p, &r, smooth(T_HELLO + 1.0f, T_HELLO + 1.4f, t));
+    put(N_NEW, at.x, 0, at.z, at.yaw, &p);
+    const float face[3] = {at.x, 1.45f, at.z};
+    for (int i = 0; i < 6; i++) desk(i, t, face, smooth(T_HELLO + 1.1f + 0.12f * i, T_HELLO + 1.5f + 0.12f * i, t));
+}
+static void who_desks(float t) {
+    for (int i = 0; i < 6; i++) desk(i, t, NULL, 0);
+}
+// Inside, while somebody knocks: one hears it. The one beside him has headphones on
+static void who_hears(float t) {
+    const float window[3] = {knock_w[0], 1.5f, 0}, rap = T_KNOCKS + MOVE_KNOCK_PERIOD + 0.35f;
+    for (int i = 0; i < 6; i++)
+        if (at_desk[i] == OPENER) desk(i, t, window, smooth(rap, rap + 0.2f, t));
+        else desk(i, t, NULL, 0);
+}
+
+// The backpack goes down, a mate comes along the bar
+#define T_PACK  B(30.0f)
+#define T_SLIDE B(30.6f)  // the bottle leaves the bartender's hand
+#define T_CATCH (T_SLIDE + 1.45f)
+static void who_mate(float t) {
+    pose_t      p, q;
+    const float x0 = p_stools[0][0], z0 = p_stools[0][1], side = x0 - 0.62f;
+    const float down[3] = {side - 0.05f, 0.24f, z0 - 0.05f};
+    const float tend_x = p_bartender[0] + 0.72f;
+    if (t < T_PACK + 0.02f) {  // stands before the stool and lets it slide off the back
+        const float k = smooth(T_PACK - 1.25f, T_PACK - 0.45f, t);
+        move_stand(&p, N_NEW, t);
+        p.j[B_TORSO].a[0] += 0.35f * sinf(PI * k), p.j[B_TORSO].a[1] += 0.5f * sinf(PI * k);
+        p.j[B_ARM_L].a[0] -= 0.5f * sinf(PI * k), p.j[B_ARM_L].a[2] -= 0.6f * sinf(PI * k);
+        p.j[B_HEAD].a[0] += 0.4f * sinf(PI * k), p.j[B_HEAD].a[1] -= 0.4f * sinf(PI * k);
+        put(N_NEW, x0 - 0.12f, 0, z0 - 0.42f, 0.25f, &p);
+        pack_down(k, down, 0.5f);
+    } else {
+        move_sit_stool(&p, N_NEW, t, STOOL_TO_BAR);
+        pose_pack(&p, 1);
+        // the right hand waits on the bar, takes the bottle, up with it
+        const float up = smooth(T_CATCH + 0.15f, T_CATCH + 0.75f, t);
+        move_cheer(&q, N_NEW, 0);
+        const float eye[3] = {tend_x, 1.5f, p_bartender[1]};
+        pose_look(&p, N_NEW, x0, 0, z0, 0, eye, 1 - up);
+        for (int n = 0; n < 3; n++) p.j[B_ARM_R].a[n] = mixf(p.j[B_ARM_R].a[n], q.j[B_ARM_R].a[n], up), p.j[B_FORE_R].a[n] = mixf(p.j[B_FORE_R].a[n], q.j[B_FORE_R].a[n], up);
+        pose_mate(&p, N_NEW, t >= T_CATCH, 0);
+        put(N_NEW, x0, 0, z0, 0, &p);
+        pack_down(1, down, 0.5f);
+    }
+    const float tt = t - T_SLIDE + MOVE_TEND_SLIDE;
+    const float eye[3] = {x0, 1.5f, z0};
+    tender(tt, tend_x, eye, smooth(MOVE_TEND_SLIDE - 0.9f, MOVE_TEND_SLIDE - 0.5f, tt));
+    const float free = T_SLIDE + MOVE_TEND_FREE - MOVE_TEND_SLIDE;
+    if (t >= free && t < T_CATCH) {
+        const float u = (t - free) / (T_CATCH - free), k = 1 - (1 - u) * (1 - u);
+        const float a[2] = {tend_x - 0.62f, P_BAR_EDGE1 - 0.34f}, b[2] = {x0 + 0.22f, P_BAR_EDGE0 + 0.16f};
+        put(BOTTLE, mixf(a[0], b[0], k), P_BAR_H, mixf(a[1], b[1], k) + 0.15f * sinf(PI * k), u * 5, NULL);  // round the elbows
+    }
+    // the two beside him raise theirs with him
+    for (int i = 0; i < 2; i++) {
+        const int   who = i ? N_BLUE : N_BEARD, stool = 1 + i;
+        const float up = smooth(T_CATCH + 0.55f + 0.2f * i, T_CATCH + 1.0f + 0.2f * i, t), new_w[3] = {x0, 1.4f, z0};
+        move_sit_stool(&p, who, up > 0 ? 1.0f : t + 4 * i, STOOL_TO_BAR);
+        move_cheer(&q, who, 0);
+        for (int n = 0; n < 3; n++) p.j[B_ARM_R].a[n] = mixf(p.j[B_ARM_R].a[n], q.j[B_ARM_R].a[n], up), p.j[B_FORE_R].a[n] = mixf(p.j[B_FORE_R].a[n], q.j[B_FORE_R].a[n], up);
+        pose_mate(&p, who, 1, 0);
+        pose_look(&p, who, p_stools[stool][0], 0, p_stools[stool][1], 0, new_w, smooth(T_CATCH, T_CATCH + 0.3f, t) * (1 - 0.5f * up));
+        put(who, p_stools[stool][0], 0, p_stools[stool][1], 0, &p);
+    }
+}
+
+// The floor before the bar, everybody
+static void who_dance(float t) {
+    // whom they dance for: the camera of each shot
+    static const struct {
+        float bar, x, z;
+    } front[6] = {{33, 4.5f, 3.0f}, {34, 2.3f, 7.2f}, {35, 2.6f, 8.2f}, {36.5f, 3.2f, 3.2f}, {38, 2.35f, 4.75f}, {39.5f, 4.8f, 7.0f}};
+    int look = 5;
+    while (look > 0 && t < B(front[look].bar)) look--;
+    pose_t    p, q;
+    const int part = (int)floorf((t - T_DROP) / (2 * BAR) + 0.01f);
+    for (int i = 0; i < PEOPLE; i++) {
+        // the one we came with has the front at first
+        const int   spot = t >= B(35) ? i : i == N_NEW ? N_BEARD : i == N_BEARD ? N_NEW : i;
+        const float x = p_floor_spots[spot][0], z = p_floor_spots[spot][1];
+        const int   again = part % 3 == 2;  // every third time all know the same step
+        const int   style = again ? 0 : (i + part * 2) % MOVE_DANCES, before = part == 0 ? style : (part - 1) % 3 == 2 ? 0 : (i + (part - 1) * 2) % MOVE_DANCES;
+        move_dance(&p, i, style, N.b);
+        const float k = smooth(0, 0.35f, t - T_DROP - part * 2 * BAR);
+        if (k < 1 && before != style) move_dance(&q, i, before, N.b), pose_mix(&p, &q, &p, k);
+        pose_pack(&p, 0);
+        const float yaw = facing(x, z, front[look].x, front[look].z) + (i & 1 ? 0.3f : -0.25f) + 0.45f * sinf(N.b * PI / 8 + i);
+        put(i, x, 0, z, yaw, &p);
+    }
+}
+
+// ---- The week
+static void sleeper(int who, float t, const float at[4], int where, int hat) {
+    pose_t p;
+    move_sleep(&p, who, t, where);
+    if (hat) pose_hat(&p, 1);
+    put(who, at[0], at[1], at[2], at[3], &p);
+}
+static void at_keyboard(int who, int seat, float t) {  // asleep on the keyboard
+    pose_t p;
+    move_sit_type(&p, who, 1.0f, 0, SEAT_TO_DESK, P_KEYS);
+    p.j[B_TORSO].a[0] += 0.62f + 0.012f * sinf(t * 1.3f), p.j[B_HEAD].a[0] = 0.55f, p.j[B_HEAD].a[1] = 0.5f;
+    p.j[B_ARM_L].a[0] -= 0.45f, p.j[B_ARM_R].a[0] -= 0.45f;
+    p.scale[B_LIDS] = 1;
+    put(who, p_seats[seat][0], 0, p_seats[seat][1], p_seats[seat][2], &p);
+}
+static void who_sofa(float t) {
+    sleeper(N_TAIL, t, p_sofa, MOVE_SOFA, 0);
+}
+static void who_bed(float t) {
+    sleeper(N_NEW, t, p_floor_bed, MOVE_FLOOR, 0);
+    at_keyboard(N_TALL, 0, t);
+}
+#define T_WAKE B(44.75f)
+static void who_wake(float t) {
+    pose_t p;
+    if (t < T_WAKE) move_sleep(&p, N_NEW, t, MOVE_FLOOR);
+    else move_wake(&p, N_NEW, t - T_WAKE, MOVE_FLOOR, 0, 0);
+    put(N_NEW, p_floor_bed[0], p_floor_bed[1], p_floor_bed[2], p_floor_bed[3], &p);
+}
+// "there's a year at the door": taps on the week's plan on the wall
+static void who_plan(float t) {
+    pose_t      p;
+    const float x = P_DESK_ROOM_X1 - 0.48f, z = 1.86f, spot[3] = {P_DESK_ROOM_X1 - 0.03f, 1.43f, 2.28f};
+    float       at[3];
+    crew_local(x, 0, z, PI / 2, spot, at);
+    move_ring(&p, N_SHORT, fmodf(t - B(47.2f), 1.3f) + 0.1f, at);
+    put(N_SHORT, x, 0, z, PI / 2, &p);
+}
+
+// ---- The bar is a rainbow
+static const float tap_w[3] = {P_TAP};
+#define SPOUT_X (tap_w[0] + 0.09f)  // the glass stands under the second tap: scene.py
+#define SPOUT_Z (tap_w[2] + 0.12f)
+static void who_bar(float t) {
+    static const int who[4] = {N_BEARD, N_SHORT, N_BLUE, N_NEW};
+    const float      glass[3] = {SPOUT_X, P_BAR_H + 0.1f, SPOUT_Z}, k = smooth(B(50.4f), B(50.6f), t);
+    for (int i = 0; i < 4; i++) on_stool(who[i], i, t + i * 2, i >= 2 ? glass : NULL, k, 0);
+    tender(t - B(50.5f) + (t < B(50.5f) ? 1.2f : MOVE_TEND_FREE + 0.15f), 2.9f, glass, k);
+}
+// "Somebody buy drinks": two look at the crates
+static void who_crates(float t) {
+    static const float crates[2] = {P_CRATES};
+    pose_t             p, q;
+    const float        look[3] = {crates[0], 0.6f, crates[1]}, k = smooth(B(53.2f), B(53.4f), t);
+    const float us = smooth(B(54.1f), B(54.25f), t);  // into the crates, at each other, at us
+    for (int i = 0; i < 2; i++) {
+        const int   who = i ? N_NEW : N_TALL;
+        const float x = i ? P_ROOM_X1 - 0.62f : P_BAR_X1 - 0.35f, z = i ? crates[1] - 1.02f : P_BAR_EDGE0 - 0.6f;
+        const float yaw = facing(x, z, look[0], look[2]);
+        move_stand(&p, who, t);
+        pose_look(&p, who, x, 0, z, yaw, look, 1 - k);
+        move_startle(&q, who, 0.45f + 0.2f * sinf(t * 2));
+        pose_mix(&p, &p, &q, k * (i ? 1 : 0.9f));
+        if (i) pose_pack(&p, 0);
+        const float other[3] = {i ? P_BAR_X1 - 0.35f : P_ROOM_X1 - 0.62f, i ? 1.7f : 1.4f, i ? P_BAR_EDGE0 - 0.6f : crates[1] - 1.0f};
+        pose_look(&p, who, x, 0, z, yaw, other, k * 0.8f * (1 - us));
+        pose_look(&p, who, x, 0, z, yaw, N.eye, us);
+        put(who, x, 0, z, yaw, &p);
+    }
+}
+
+// Round the floor before the bar, faces to the hall. Hats: one after the other
+static const float q_group[PEOPLE][2] = {{2.75f, 4.75f}, {1.75f, 4.85f}, {3.55f, 5.35f}, {2.25f, 5.55f}, {1.25f, 5.65f}, {3.0f, 6.0f}, {2.35f, 4.45f}, {3.35f, 4.7f}};
+static float hat(int who, float t) {
+    const float at = B(55) + BEAT * (1 + (who * 3) % 8 * 0.75f), k = clampf((t - at) / 0.25f, 0, 1);
+    return k <= 0 ? 0 : 1 + 0.7f * sinf(PI * k) * (k < 1);
+}
+static void who_hats(float t) {
+    pose_t p, q;
+    for (int i = 0; i < PEOPLE; i++) {
+        const float x = q_group[i][0], z = q_group[i][1], yaw = facing(x, z, DOOR_X - 0.5f, 2.2f);
+        const float h = hat(i, t);
+        if (t < T_COUNT) {
+            move_stand(&p, i, t);
+            move_dance(&q, i, 1, N.b);
+            pose_mix(&p, &p, &q, 0.6f);
+            if (h > 1) p.lift[1] += 0.12f * (h - 1);
+        } else {
+            move_count(&p, i, (t - T_COUNT) / T_COUNT_STEP);
+        }
+        pose_pack(&p, 0);
+        if (CREW_HAS_MATE(i)) pose_mate(&p, i, 1, 0);
+        pose_hat(&p, h);
+        put(i, x, 0, z, yaw, &p);
+    }
+}
+
+// Out: through the hall and the green door to their places in the street.
+// Who goes west goes round the board, on the road's side of it
+static void who_out(float t) {
+    leaf();
+    for (int n = 0; n < PEOPLE; n++) {
+        static const uint8_t order[PEOPLE] = {N_NEW, N_SHORT, N_TALL, N_PHONES, N_BLUE, N_BEARD, N_TAIL, N_BEANIE};
+        static float         q_out[PEOPLE][6][2];  // made anew each time, the same each time
+        const int            who = order[n];
+        const float          lane = n & 1 ? 0.16f : -0.10f, *spot = p_street_spots[who];
+        const int            west = spot[0] < board_w[0] + 0.2f;
+        const float          way[6][2] = {{3.35f, 6.3f}, {DOOR_X - 0.1f + lane, P_ROOM_Z0 + 0.7f}, {DOOR_X + lane, 0.4f}, {DOOR_X + lane * 2, -1.1f}, {board_w[0] + 0.95f, board_w[2] - 1.0f}, {spot[0], spot[1]}};
+        memcpy(q_out[n], way, sizeof(way));
+        if (!west) memcpy(q_out[n][4], spot, sizeof(q_out[n][4]));
+        const move_path_t path = {(const float(*)[2])q_out[n], west ? 6 : 5, 1.9f, MOVE_ALONG, 0};
+        move_place_t      at;
+        pose_t            p, q;
+        const float       start = T_COUNT - 2.0f + 0.36f * n;
+        move_path(&p, &path, who, t - start, &at);
+        move_count(&q, who, (t - T_COUNT) / T_COUNT_STEP);
+        take_arms(&p, &q, 0.85f);
+        pose_pack(&p, 0);
+        pose_hat(&p, 1);
+        put(who, at.x, 0, at.z, at.yaw, &p);
+    }
+}
+
+// ---- The street at midnight
+// In p_street_spots' order; yaw: 0 looks at the house and the fireworks over it
+static int   burst_best;  // the brightest burst ahead of the eye now, or -1
+static float burst_rgb[3];  // the colour all of them give the street
+static void crowd(float t, int hats, float turned, void (*pose)(pose_t* p, int i, float t)) {
+    leaf();
+    for (int i = 0; i < PEOPLE; i++) {
+        const float x = p_street_spots[i][0], z = p_street_spots[i][1];
+        const float yaw = turned + facing(x, z, 2.2f, 6.0f) * 0.7f;
+        pose_t      p;
+        pose(&p, i, t);
+        pose_pack(&p, 0);
+        if (hats) pose_hat(&p, 1);
+        put(i, x, 0, z, yaw, &p);
+    }
+}
+static void p_count(pose_t* p, int i, float t) {
+    move_count(p, i, (t - T_COUNT) / T_COUNT_STEP);
+}
+static void who_crowd_count(float t) {
+    crowd(t, 1, 0, p_count);
+}
+static void p_cheer(pose_t* p, int i, float t) {
+    pose_t    q;
+    const int bar = (int)floorf((N.b + i * 2) / 8);  // two bars cheering, two looking
+    const float f = (N.b + i * 2) / 8 - bar, first = t < T_MIDNIGHT + 2 * BAR ? 1 : 0;
+    const float k = maxf(first, (bar & 1) ? smooth(0, 0.08f, f) * (1 - smooth(0.92f, 1, f)) : 0);
+    move_look_up(p, i, t + i);
+    if (k > 0) move_cheer(&q, i, N.b), pose_mix(p, p, &q, k);
+    if (CREW_HAS_MATE(i)) pose_mate(p, i, 1, 0);
+}
+static void who_midnight(float t) {
+    crowd(t, 1, 0, p_cheer);
+}
+static void p_street_dance(pose_t* p, int i, float t) {
+    pose_t    q;
+    const int part = (int)floorf((t - T_DROP2) / (2 * BAR) + 0.01f), again = part & 1;
+    const int style = again ? 2 : (i * 2 + part) % MOVE_DANCES, before = part == 0 ? -1 : again ? (i * 2 + part - 1) % MOVE_DANCES : 2;
+    move_dance(p, i, style, N.b);
+    const float k = smooth(0, 0.35f, t - T_DROP2 - part * 2 * BAR);
+    if (k < 1) {
+        if (before < 0) move_cheer(&q, i, N.b);
+        else move_dance(&q, i, before, N.b);
+        pose_mix(p, &q, p, k);
+    }
+    if (CREW_HAS_MATE(i)) pose_mate(p, i, 1, 0);
+}
+static void who_street_dance(float t) {
+    crowd(t, 1, 0.5f * sinf(N.b * PI / 16), p_street_dance);
+}
+// The same with faces to the road: for cameras there
+static void who_street_dance_south(float t) {
+    crowd(t, 1, PI + 0.4f * sinf(N.b * PI / 16), p_street_dance);
+}
+// Beside the board, when its words are sung
+static void who_board(float t) {
+    (void)t;
+    static const struct {
+        int   who;
+        float dx, dz;
+    } s[4] = {{N_NEW, -0.98f, 0.10f}, {N_SHORT, 0.95f, 0.0f}, {N_BLUE, 1.75f, 0.75f}, {N_BEARD, -1.75f, 0.7f}};
+    pose_t p;
+    leaf();
+    for (int i = 0; i < 4; i++) {
+        const float x = board_w[0] + s[i].dx, z = board_w[2] + s[i].dz;
+        const float yaw = PI + (s[i].dx < 0 ? -0.35f : 0.35f);
+        if (i < 2) {
+            pose_t q;
+            move_cheer(&p, s[i].who, N.b);
+            move_dance(&q, s[i].who, 1, N.b);
+            pose_mix(&p, &p, &q, 0.5f + 0.5f * sinf(N.b * PI / 8 + i));
+        } else move_dance(&p, s[i].who, 0, N.b);
+        pose_pack(&p, 0);
+        pose_hat(&p, 1);
+        const float look[3] = {board_w[0], 0.9f, board_w[2] - 0.3f};
+        if (i < 2) pose_look(&p, s[i].who, x, 0, z, yaw, look, 0.5f + 0.5f * sinf(N.b * PI / 4 + i * 2));
+        put(s[i].who, x, 0, z, yaw, &p);
+    }
+}
+// The last sparks: they stand and look
+static void p_after(pose_t* p, int i, float t) {
+    pose_t q;
+    move_look_up(p, i, t * 0.7f + i);
+    move_stand(&q, i, t);
+    pose_mix(p, p, &q, 0.35f);
+    if (CREW_HAS_MATE(i)) pose_mate(p, i, 1, 0);
+}
+static void who_after(float t) {
+    crowd(t, 1, 0, p_after);
+}
+static void who_new_year(float t) {  // the first of January, the second
+    sleeper(N_BLUE, t, p_sofa, MOVE_SOFA, 1);
+    sleeper(N_BEARD, t, p_floor_bed, MOVE_FLOOR, 1);
+    at_keyboard(N_TALL, 0, t);
+    at_keyboard(N_SHORT, 3, t + 2);
+}
+static void who_yolo(float t) {  // the third: alone
+    pose_t p, q;
+    move_dance(&p, N_NEW, 0, N.b);
+    move_cheer(&q, N_NEW, N.b);
+    pose_mix(&p, &p, &q, smooth(B(83.4f), B(83.6f), t));
+    pose_pack(&p, 0);
+    pose_hat(&p, 1);
+    put(N_NEW, P_ROOM_X0 + 0.85f, 0, P_ROOM_WEST_Z1 - 0.35f, PI / 2 + 0.15f, &p);
+}
+static void who_yolo_all(float t) {  // and all of them
+    pose_t p;
+    for (int i = 0; i < PEOPLE; i++) {
+        const int   spot = i == N_NEW ? N_BLUE : i == N_BLUE ? N_NEW : i;  // he stands in front
+        const float x = q_group[spot][0], z = q_group[spot][1];
+        if (i == N_NEW || i == N_BLUE) move_cheer(&p, i, N.b);
+        else move_dance(&p, i, 2, N.b);
+        pose_pack(&p, 0);
+        if (CREW_HAS_MATE(i)) pose_mate(&p, i, 1, 0);
+        pose_hat(&p, 1);
+        put(i, x, 0, z, facing(x, z, N.eye[0], N.eye[2]), &p);
+    }
+}
+// The card: the door is open, somebody waves you in
+static void who_card(float t) {
+    pose_t p;
+    leaf();
+    move_wave_in(&p, N_NEW, t - T_CARD, NULL);
+    pose_pack(&p, 0);
+    pose_hat(&p, 1);
+    const float yaw = facing(DOOR_X, -0.35f, N.eye[0], N.eye[2]) + 0.15f;
+    pose_look(&p, N_NEW, DOOR_X, 0, -0.35f, yaw, N.eye, smooth(0.8f, 1.6f, t - T_CARD));
+    put(N_NEW, DOOR_X, 0, -0.35f, yaw, &p);
+}
+
+// ---------------------------------------------------------------- the light
+
+enum { L_NIGHT, L_LAMPS, L_HALL, L_PARTY, L_DESKS, L_SLEEP, L_BAR, L_COUNT, L_STREET_COUNT, L_FIRE, L_AFTER, L_CARD };
+typedef struct {
+    float ka, kb, beat;        // the set: base, party, and what the beat adds to it
+    float ambient, sun, fire;  // the actors: from all sides, from the camera's side, the party's
+    int   mood;                // their colours: dress()
+    float from[3];             // where the party's light comes from, for shadows
+} light_t;
+#define UP_BAR   {2.3f, 3.7f, 4.6f}
+#define UP_DESKS {-3.4f, 3.6f, 4.2f}
+#define UP_SKY   {P_FLASH}
+static const light_t lights[] = {
+    [L_NIGHT]        = {1.00f, 0.16f, 0.00f, 0.42f, 0.56f, 0.10f, 1, UP_SKY},
+    [L_LAMPS]        = {1.30f, 0.12f, 0.10f, 0.40f, 0.52f, 0.10f, 0, UP_DESKS},
+    [L_HALL]         = {1.00f, 0.10f, 0.00f, 0.40f, 0.52f, 0.10f, 0, UP_BAR},
+    [L_PARTY]        = {0.92f, 0.70f, 0.50f, 0.40f, 0.50f, 0.95f, 0, UP_BAR},
+    [L_DESKS]        = {1.20f, 0.25f, 0.30f, 0.44f, 0.56f, 0.35f, 0, UP_DESKS},
+    [L_SLEEP]        = {1.40f, 0.12f, 0.00f, 0.42f, 0.52f, 0.08f, 0, UP_DESKS},
+    [L_BAR]          = {0.62f, 1.00f, 0.25f, 0.36f, 0.46f, 0.80f, 0, UP_BAR},
+    [L_COUNT]        = {0.80f, 0.35f, 0.60f, 0.36f, 0.48f, 0.80f, 0, UP_BAR},
+    [L_STREET_COUNT] = {1.00f, 0.16f, 0.10f, 0.44f, 0.58f, 0.15f, 1, UP_SKY},
+    [L_FIRE]         = {0.85f, 0.10f, 0.00f, 0.46f, 0.60f, 1.00f, 1, UP_SKY},
+    [L_AFTER]        = {0.95f, 0.12f, 0.00f, 0.32f, 0.44f, 1.00f, 1, UP_SKY},
+    [L_CARD]         = {1.05f, 0.16f, 0.00f, 0.46f, 0.62f, 0.60f, 1, UP_SKY},
+};
+
+// ---------------------------------------------------------------- the shots
+
+typedef struct {
+    float u, pos[3], at[3], focal;  // u: 0 the shot's start, 1 its end. focal 1: 90 degrees across
+} key_t_;
+typedef struct {
+    float         t;
+    void (*who)(float t);
+    const key_t_* key;
+    int           keys, light;
+    int           how;
+} shot_t;
+enum {
+    SMALL  = 1,  // crowded: drawn at 320x192
+    ALONG  = 2,  // the camera goes along with N_NEW: x and z are from there
+    STEADY = 4,  // at one speed, also when it is long
+    DARK   = 8,  // no bulbs
+};
+#define K(u, px, py, pz, ax, ay, az, f) {u, {px, py, pz}, {ax, ay, az}, f}
+#define KEYS(...) (const key_t_[]){__VA_ARGS__}, (int)(sizeof((const key_t_[]){__VA_ARGS__}) / sizeof(key_t_))
+
+static const shot_t shots[] = {
+    // ---- the street
+    {0, who_nobody, KEYS(K(0, -5.2f, 1.5f, -8.8f, 0.5f, 3.6f, 0, 1.0f), K(1, -2.6f, 1.5f, -8.4f, 1.9f, 2.9f, 0, 1.0f)), L_NIGHT, 0},
+    {T_TITLE, who_nobody, KEYS(K(0, 3.65f, 1.6f, -9.6f, 3.65f, 3.1f, 0, 1.0f), K(1, 3.65f, 1.6f, -8.9f, 3.65f, 3.1f, 0, 1.0f)), L_NIGHT, 0},
+    {B(2.5f), who_nobody, KEYS(K(0, 2.75f, 1.15f, -5.2f, 2.35f, 0.62f, -1.9f, 1.25f), K(1, 2.35f, 1.1f, -4.6f, 2.3f, 0.60f, -1.9f, 1.25f)), L_NIGHT, 0},
+    {T_WALK, who_street, KEYS(K(0, 2.0f, 1.4f, -2.1f, -0.1f, 1.08f, 0, 1.1f), K(1, 1.3f, 1.4f, -1.75f, -0.15f, 1.12f, 0, 1.1f)), L_NIGHT, ALONG},
+    {B(7.5f), who_street, KEYS(K(0, -1.75f, 1.6f, -0.75f, 1.5f, 1.15f, 0.15f, 1.0f), K(1, -1.45f, 1.6f, -0.6f, 1.5f, 1.2f, 0.15f, 1.0f)), L_NIGHT, ALONG},
+    {B(9.75f), who_street, KEYS(K(0, 5.9f, 1.5f, -1.8f, 2.0f, 1.15f, -0.95f, 1.1f), K(1, 6.1f, 1.5f, -1.75f, 3.6f, 1.2f, -0.7f, 1.1f)), L_NIGHT, 0},
+    // ---- the bell: he rings; nothing; he rings again, and reads
+    {B(11.75f), who_street, KEYS(K(0, 3.25f, 1.5f, -1.25f, 4.28f, 1.28f, -0.28f, 1.1f), K(1, 3.30f, 1.5f, -1.22f, 4.28f, 1.3f, -0.28f, 1.1f)), L_NIGHT, 0},
+    {B(12.75f), who_street, KEYS(K(0, 3.2f, 1.4f, -6.4f, 3.9f, 1.9f, 0, 1.0f), K(1, 3.2f, 1.4f, -6.2f, 3.9f, 1.9f, 0, 1.0f)), L_NIGHT, 0},
+    {B(13.25f), who_street, KEYS(K(0, 3.45f, 1.48f, -1.05f, 4.25f, 1.33f, -0.1f, 1.15f), K(1, 3.50f, 1.48f, -1.0f, 4.25f, 1.36f, -0.1f, 1.2f)), L_NIGHT, 0},
+    {B(14.4f), who_street, KEYS(K(0, -1.75f, 1.45f, -0.80f, 0.1f, 1.22f, 0, 1.0f), K(1, -2.1f, 1.45f, -0.95f, 0.1f, 1.15f, 0, 1.0f)), L_NIGHT, ALONG},
+    // ---- the window
+    {B(15.75f), who_street, KEYS(K(0, 2.9f, 1.55f, -0.75f, 1.6f, 1.4f, -0.15f, 1.1f), K(1, 2.8f, 1.53f, -0.75f, 1.6f, 1.4f, -0.15f, 1.15f)), L_NIGHT, 0},
+    {B(17), who_hears, KEYS(K(0, -4.25f, 1.45f, 5.25f, -5.7f, 1.08f, 5.15f, 0.95f), K(1, -4.35f, 1.45f, 5.22f, -5.7f, 1.08f, 5.05f, 1.0f)), L_DESKS, 0},
+    {B(18.25f), who_street, KEYS(K(0, -0.42f, 1.42f, -0.95f, 1.15f, 1.38f, -0.15f, 1.0f), K(1, -0.30f, 1.42f, -0.95f, 1.25f, 1.40f, -0.15f, 1.0f)), L_NIGHT, 0},
+    {B(20), who_street, KEYS(K(0, 4.9f, 1.55f, -2.6f, 2.5f, 1.2f, 0, 1.05f), K(1, 4.8f, 1.55f, -2.7f, 2.9f, 1.2f, 0, 1.1f)), L_NIGHT, 0},
+    {B(21), who_street, KEYS(K(0, 4.7f, 1.55f, -3.0f, 3.25f, 1.15f, 0, 1.15f), K(0.55f, 4.5f, 1.55f, -2.5f, 3.4f, 1.22f, 0.2f, 1.35f), K(1, 4.45f, 1.55f, -2.2f, 3.5f, 1.22f, 0.5f, 1.35f)), L_NIGHT, 0},
+    {B(23), who_come_in, KEYS(K(0, 3.92f, 1.6f, -0.75f, 3.7f, 1.2f, 3.0f, 0.95f), K(1, 3.95f, 1.65f, 0.75f, 3.45f, 1.2f, 5.0f, 0.95f)), L_HALL, STEADY},
+    {T_SPACE, who_come_in, KEYS(K(0, 4.75f, 1.7f, 3.7f, 1.6f, 0.95f, 7.1f, 0.95f), K(1, 4.65f, 1.7f, 3.75f, 1.7f, 0.95f, 7.1f, 0.95f)), L_HALL, 0},
+    // ---- the space
+    {B(26), who_desks_guest, KEYS(K(0, -2.75f, 1.5f, 3.75f, -1.15f, 1.22f, 4.5f, 0.95f), K(1, -2.55f, 1.5f, 3.8f, -1.15f, 1.25f, 4.5f, 1.0f)), L_DESKS, 0},
+    {B(27), who_desks_guest, KEYS(K(0, -1.55f, 1.6f, 3.7f, -4.5f, 0.85f, 5.7f, 1.0f), K(1, -1.85f, 1.6f, 3.8f, -4.5f, 0.88f, 5.7f, 1.05f)), L_DESKS, 0},
+    {B(28), who_desks, KEYS(K(0, -4.3f, 1.35f, 5.2f, -5.7f, 1.05f, 6.1f, 1.0f), K(1, -4.35f, 1.35f, 5.1f, -5.7f, 1.05f, 6.0f, 1.05f)), L_DESKS, 0},
+    {B(29), who_mate, KEYS(K(0, 0.35f, 1.4f, 4.35f, 0.95f, 0.85f, 6.5f, 1.0f), K(1, 0.45f, 1.35f, 4.6f, 0.95f, 0.85f, 6.5f, 1.05f)), L_PARTY, 0},
+    {B(30.02f), who_mate, KEYS(K(0, 0.05f, 1.55f, 7.8f, 2.3f, 1.14f, 7.2f, 1.0f), K(1, 0.25f, 1.5f, 7.7f, 2.1f, 1.14f, 7.1f, 1.1f)), L_PARTY, 0},
+    {B(31.5f), who_mate, KEYS(K(0, 1.95f, 1.45f, 8.1f, 1.95f, 1.36f, 6.7f, 0.80f), K(1, 1.95f, 1.45f, 7.95f, 1.95f, 1.36f, 6.7f, 0.80f)), L_PARTY, 0},
+    // ---- the first dance
+    {T_DROP, who_dance, KEYS(K(0, 4.75f, 2.2f, 3.40f, 1.9f, 0.9f, 5.2f, 0.85f), K(1, 4.5f, 2.0f, 3.40f, 2.1f, 1.0f, 5.2f, 0.9f)), L_PARTY, SMALL},
+    {B(34), who_dance, KEYS(K(0, 1.7f, 1.1f, 6.95f, 1.75f, 1.35f, 4.6f, 0.80f), K(1, 2.9f, 1.0f, 6.95f, 2.3f, 1.35f, 4.6f, 0.80f)), L_PARTY, SMALL},
+    {B(35), who_dance, KEYS(K(0, 2.3f, 1.9f, 8.0f, 2.2f, 1.1f, 4.6f, 0.95f), K(1, 3.0f, 1.8f, 8.0f, 2.2f, 1.1f, 4.6f, 1.0f)), L_PARTY, SMALL},
+    {B(36.5f), who_dance, KEYS(K(0, 1.65f, 1.4f, 3.32f, 0.9f, 1.15f, 4.4f, 0.80f), K(1, 1.55f, 1.4f, 3.36f, 0.95f, 1.2f, 4.5f, 0.80f)), L_PARTY, SMALL},
+    {B(38), who_dance, KEYS(K(0, 2.35f, 2.3f, 4.75f, 1.2f, 1.0f, 5.9f, 0.8f), K(1, 2.35f, 2.3f, 4.75f, 3.6f, 1.0f, 5.9f, 0.8f)), L_PARTY, SMALL},
+    {B(39.5f), who_dance, KEYS(K(0, 4.6f, 1.2f, 6.6f, 2.2f, 1.1f, 4.6f, 1.0f), K(1, 4.4f, 1.9f, 6.8f, 2.2f, 1.0f, 4.6f, 0.9f)), L_PARTY, SMALL},
+    // ---- the week
+    {B(41), who_sofa, KEYS(K(0, -4.0f, 1.45f, 2.9f, -2.9f, 0.6f, 0.9f, 1.15f), K(1, -3.9f, 1.4f, 2.75f, -2.9f, 0.6f, 0.9f, 1.2f)), L_SLEEP, 0},
+    {B(42), who_bed, KEYS(K(0, -4.55f, 1.65f, 2.75f, -6.55f, 0.35f, 2.3f, 1.05f), K(1, -4.7f, 1.6f, 2.7f, -6.55f, 0.35f, 2.3f, 1.1f)), L_SLEEP, 0},
+    {B(43.25f), who_bed, KEYS(K(0, -5.6f, 1.35f, 3.3f, -5.5f, 0.90f, 4.5f, 1.0f), K(1, -5.6f, 1.35f, 3.4f, -5.5f, 0.90f, 4.5f, 1.05f)), L_SLEEP, 0},
+    {B(44.5f), who_wake, KEYS(K(0, -4.8f, 1.2f, 2.75f, -6.5f, 0.65f, 2.22f, 1.05f), K(1, -4.95f, 1.2f, 2.7f, -6.6f, 0.75f, 2.22f, 1.05f)), L_LAMPS, 0},
+    {B(47), who_plan, KEYS(K(0, -2.35f, 1.5f, 3.0f, -0.7f, 1.4f, 2.45f, 1.05f), K(1, -2.2f, 1.5f, 2.9f, -0.7f, 1.42f, 2.45f, 1.05f)), L_LAMPS, 0},
+    // ---- the bar
+    {B(49), who_bar, KEYS(K(0, 4.7f, 1.6f, 4.7f, 2.1f, 0.85f, 7.1f, 1.05f), K(1, 3.6f, 1.5f, 4.4f, 2.1f, 0.85f, 7.1f, 1.05f)), L_BAR, 0},
+    {B(50.5f), who_bar, KEYS(K(0, 4.10f, 1.78f, 8.15f, 3.2f, 1.2f, 7.35f, 0.98f), K(1, 4.05f, 1.74f, 8.08f, 3.2f, 1.2f, 7.35f, 1.04f)), L_BAR, 0},
+    {B(52), who_crates, KEYS(K(0, 3.75f, 1.75f, 8.75f, 4.6f, 0.75f, 7.5f, 0.80f), K(1, 3.75f, 1.65f, 8.65f, 4.6f, 0.80f, 7.5f, 0.85f)), L_PARTY, 0},
+    {B(53.5f), who_crates, KEYS(K(0, 3.9f, 1.5f, 8.45f, 4.5f, 1.05f, 7.2f, 0.95f), K(1, 3.95f, 1.5f, 8.35f, 4.5f, 1.1f, 7.2f, 1.0f)), L_PARTY, 0},
+    {B(55), who_hats, KEYS(K(0, 3.6f, 1.75f, 3.25f, 2.4f, 1.15f, 5.6f, 0.92f), K(1, 3.45f, 1.75f, 3.3f, 2.4f, 1.2f, 5.6f, 0.95f)), L_PARTY, SMALL},
+    // ---- ten to one
+    {T_COUNT - 0.02f, who_hats, KEYS(K(0, 3.35f, 1.6f, 3.25f, 2.4f, 2.0f, 5.6f, 0.82f), K(1, 3.25f, 1.6f, 3.3f, 2.4f, 2.0f, 5.6f, 0.86f)), L_COUNT, SMALL},
+    {B(58), who_out, KEYS(K(0, 5.0f, 1.5f, -2.4f, 3.75f, 1.65f, 0.4f, 1.0f), K(1, 5.2f, 1.5f, -2.8f, 3.75f, 1.65f, 0.2f, 1.0f)), L_STREET_COUNT, 0},
+    {B(59), who_out, KEYS(K(0, 8.2f, 1.5f, -4.3f, 3.2f, 2.4f, -1.6f, 1.05f), K(1, 8.4f, 1.5f, -4.7f, 3.0f, 2.4f, -1.8f, 1.05f)), L_STREET_COUNT, 0},
+    {B(60), who_crowd_count, KEYS(K(0, 0.7f, 1.4f, -1.0f, 2.1f, 2.3f, -4.6f, 0.85f), K(1, 1.1f, 1.4f, -1.2f, 2.2f, 2.3f, -4.6f, 0.85f)), L_STREET_COUNT, 0},
+    {B(61), who_crowd_count, KEYS(K(0, 1.0f, 1.3f, -1.2f, 0.7f, 2.2f, -4.6f, 0.95f), K(1, 1.0f, 1.3f, -1.9f, 0.8f, 2.2f, -4.6f, 0.95f)), L_STREET_COUNT, 0},
+    // ---- midnight
+    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.4f, 2.4f, 5.4f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, 0},
+    {B(64), who_midnight, KEYS(K(0, 0.1f, 1.35f, -1.0f, 0.7f, 2.1f, -4.6f, 0.85f), K(1, 0.6f, 1.35f, -1.2f, 0.8f, 2.2f, -4.6f, 0.85f)), L_FIRE, 0},
+    {B(65), who_midnight, KEYS(K(0, 0.4f, 0.7f, -7.2f, 2.2f, 4.2f, 0, 0.85f), K(1, 1.7f, 0.8f, -7.4f, 2.6f, 5.0f, 0, 0.85f)), L_FIRE, 0},
+    {B(67.5f), who_board, KEYS(K(0, 2.6f, 1.25f, -5.7f, 2.3f, 1.25f, -1.9f, 1.15f), K(1, 2.3f, 1.15f, -4.9f, 2.3f, 1.2f, -1.9f, 1.15f)), L_FIRE, 0},
+    {B(69.5f), who_midnight, KEYS(K(0, 4.6f, 1.3f, -9.6f, 3.2f, 5.2f, 0, 0.88f), K(1, 4.0f, 1.2f, -9.9f, 2.8f, 6.0f, 0, 0.85f)), L_FIRE, 0},
+    // ---- the largest
+    {T_DROP2, who_street_dance_south, KEYS(K(0, 4.2f, 0.7f, -9.2f, 2.1f, 5.2f, -1.0f, 0.78f), K(1, 2.6f, 0.6f, -9.0f, 1.9f, 5.2f, -1.0f, 0.78f)), L_FIRE, 0},
+    {B(72.5f), who_street_dance, KEYS(K(0, 5.3f, 1.2f, -1.5f, 3.6f, 2.0f, -4.6f, 0.85f), K(1, 4.6f, 1.2f, -1.3f, 3.4f, 2.1f, -4.6f, 0.85f)), L_FIRE, 0},
+    {B(73.5f) - BEAT, who_street_dance_south, KEYS(K(0, -0.4f, 0.6f, -7.9f, 1.9f, 4.6f, -1.0f, 0.8f), K(1, 1.0f, 0.6f, -8.2f, 2.3f, 4.8f, -1.0f, 0.8f)), L_FIRE, 0},
+    {B(75) - BEAT, who_street_dance, KEYS(K(0, -1.0f, 1.3f, -10.2f, -1.0f, 6.4f, 0, 0.82f), K(1, -1.0f, 1.3f, -9.7f, -1.0f, 6.6f, 0, 0.82f)), L_FIRE, 0},
+    {B(76), who_street_dance, KEYS(K(0, 3.4f, 1.2f, -10.2f, 3.4f, 6.4f, 0, 0.82f), K(1, 4.0f, 1.2f, -10.0f, 4.0f, 6.4f, 0, 0.82f)), L_FIRE, 0},
+    {B(77.25f), who_street_dance_south, KEYS(K(0, 2.7f, 1.4f, -7.0f, 1.9f, 1.6f, -3.6f, 0.95f), K(1, 2.3f, 1.3f, -7.2f, 1.8f, 1.7f, -3.6f, 0.95f)), L_FIRE, 0},
+    {B(78), who_street_dance, KEYS(K(0, 2.0f, 1.0f, -9.6f, 2.0f, 6.2f, 0, 0.74f), K(1, 2.0f, 2.2f, -10.4f, 2.0f, 6.0f, 0, 0.74f)), L_FIRE, 0},
+    // ---- the first days of the year
+    {B(79), who_after, KEYS(K(0, 2.6f, 1.5f, -8.2f, 2.4f, 4.2f, 0, 0.95f), K(1, 2.8f, 1.6f, -8.9f, 2.4f, 4.2f, 0, 0.95f)), L_AFTER, 0},
+    {B(80.5f), who_new_year, KEYS(K(0, -3.95f, 1.45f, 2.85f, -2.9f, 0.6f, 0.9f, 1.15f), K(1, -3.85f, 1.45f, 2.8f, -2.9f, 0.6f, 0.9f, 1.15f)), L_SLEEP, 0},
+    {B(81.5f), who_new_year, KEYS(K(0, -6.1f, 1.45f, 3.55f, -6.85f, 0.40f, 2.25f, 1.0f), K(1, -6.2f, 1.40f, 3.45f, -6.85f, 0.40f, 2.25f, 1.05f)), L_SLEEP, 0},
+    {B(83), who_yolo, KEYS(K(0, 2.6f, 1.45f, 3.6f, -0.2f, 1.25f, 3.1f, 1.0f), K(1, 2.3f, 1.4f, 3.6f, -0.2f, 1.25f, 3.1f, 1.0f)), L_PARTY, 0},
+    {B(84), who_yolo_all, KEYS(K(0, 4.3f, 1.7f, 3.35f, 2.2f, 1.2f, 5.4f, 0.9f), K(1, 3.9f, 1.6f, 3.35f, 2.2f, 1.25f, 5.4f, 0.95f)), L_PARTY, SMALL},
+    // ---- the card
+    {T_CARD, who_card, KEYS(K(0, 4.85f, 1.45f, -3.85f, 2.0f, 1.70f, -1.5f, 0.88f), K(1, 4.55f, 1.45f, -3.35f, 1.95f, 1.70f, -1.4f, 0.86f)), L_CARD, STEADY},
+};
+#define SHOTS ((int)(sizeof(shots) / sizeof(shots[0])))
+
+// Between keys: a smooth line through all of them
+static float through(const key_t_* k, int n, int i, float u, int f) {
+#define V(j) (((const float*)&k[j])[1 + f])
+    const float a = V(i), b = V(i + 1), w = k[i + 1].u - k[i].u;
+    const float ma = i > 0 ? (b - V(i - 1)) / (k[i + 1].u - k[i - 1].u) * w : b - a, mb = i + 2 < n ? (V(i + 2) - a) / (k[i + 2].u - k[i].u) * w : b - a;
+    const float s = (u - k[i].u) / w, s2 = s * s, s3 = s2 * s;
+    return a * (2 * s3 - 3 * s2 + 1) + ma * (s3 - 2 * s2 + s) + b * (3 * s2 - 2 * s3) + mb * (s3 - s2);
+#undef V
+}
+static const shot_t* camera(float t, float pos[3], float at[3], float* focal) {
+    int k = 0;
+    while (k < SHOTS - 1 && t >= shots[k + 1].t) k++;
+    const shot_t* s   = &shots[k];
+    const float   end = k < SHOTS - 1 ? shots[k + 1].t : T_END;
+    float         u   = clampf((t - s->t) / (end - s->t), 0, 1);
+    if (end - s->t > 4 && !(s->how & STEADY)) u = mixf(u, smooth(0, 1, u), 0.6f);  // a long one starts and stops softly
+    int i = 0;
+    while (i < s->keys - 2 && u >= s->key[i + 1].u) i++;
+    float v[7];
+    for (int f = 0; f < 7; f++) v[f] = through(s->key, s->keys, i, u, f);
+    memcpy(pos, v, 12), memcpy(at, v + 3, 12), *focal = v[6];
+    if (s->how & ALONG) pos[0] += new_at.x, pos[2] += new_at.z, at[0] += new_at.x, at[2] += new_at.z;
+    return s;
+}
+
+// The sizes: 2 and 2.5 times to the panel. The words are always 800x480.
+#define SMALL_W 320
+#define SMALL_H 192
+static int size_rule;
+static struct {
+    const uint16_t* fb;
+    int             w, h;
+} sizes[4];  // of the last pictures
+static int nsizes;
+
+void story_set_size(int which) {
+    size_rule = which;
+}
+void story_size(const uint16_t* fb, int* w, int* h) {
+    *w = DEMO_W, *h = DEMO_H;
+    for (int i = 0; i < 4; i++)
+        if (sizes[i].fb == fb && sizes[i].w > 0) *w = sizes[i].w, *h = sizes[i].h;
+}
+static void choose_size(const uint16_t* fb, int crowded, int* w, int* h) {
+    const int small = size_rule == STORY_SMALL || (size_rule == STORY_AS_PLANNED && crowded);
+    int       i     = 0;
+    while (i < 4 && sizes[i].fb != fb) i++;
+    if (i == 4) i = nsizes++ & 3;
+    *w = sizes[i].w = small ? SMALL_W : DEMO_W, *h = sizes[i].h = small ? SMALL_H : DEMO_H;
+    sizes[i].fb = fb;
+}
+
+// ---------------------------------------------------------------- what glows
+
+#define MAX_P 620
+#define FIRE_SHOWN 500  // src/stage.c shows 512 of them
+static render_particle_t parts[MAX_P];
+static int               np;
+
+static void part(float x, float y, float z, float size, uint16_t colour, float strength) {
+    if (np >= MAX_P || strength <= 0.012f) return;
+    render_particle_t* p = &parts[np++];
+    p->pos[0] = x, p->pos[1] = y, p->pos[2] = z;
+    p->size     = size;
+    p->colour   = colour;
+    p->strength = (uint8_t)(minf(strength, 1) * 255);
+}
+
+// ---- The fireworks. Each burst is a line in a table that is made once; where
+// its stars are is worked out from its age alone.
+enum { F_PEONY, F_CHRYS, F_WILLOW, F_RING, F_PALM, F_CRACKLE, F_INVADER, F_PAC, F_KINDS };
+enum { C_RED, C_GOLD, C_GREEN, C_BLUE, C_PINK, C_CYAN, C_WHITE, C_ORANGE, C_COLOURS };
+static const float fire_c[C_COLOURS][3] = {{1, 0.22f, 0.16f}, {1, 0.72f, 0.25f}, {0.30f, 1, 0.35f}, {0.35f, 0.50f, 1}, {1, 0.32f, 0.80f}, {0.25f, 0.95f, 1}, {1, 0.96f, 0.88f}, {1, 0.48f, 0.12f}};
+typedef struct {
+    float   t, pos[3], r;  // when and where it bursts, how wide it gets (metres)
+    uint8_t kind, c, c2;
+    float   light;  // on the street
+} burst_t;
+#define MAX_BURST 96
+static burst_t burst[MAX_BURST];
+static int     nburst;
+#define STARS 90
+static float star[STARS][4];  // a direction, and how fast
+static float life_of(int kind) {
+    static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f};
+    return l[kind];
+}
+static void add_burst(float t, float x, float y, float z, float r, int kind, int c, int c2, float light) {
+    if (nburst >= MAX_BURST) return;
+    burst[nburst++] = (burst_t){t, {x, y, z}, r, (uint8_t)kind, (uint8_t)c, (uint8_t)c2, light};
+}
+static int by_time(const void* a, const void* b) {
+    const float d = ((const burst_t*)a)->t - ((const burst_t*)b)->t;
+    return d < 0 ? -1 : d > 0;
+}
+static void fireworks_init(void) {
+    for (int i = 0; i < STARS; i++) {  // spread evenly over a ball
+        const float y = 1 - 2 * (i + 0.5f) / STARS, r = sqrtf(1 - y * y), a = i * 2.39996f;
+        star[i][0] = r * cosf(a), star[i][1] = y, star[i][2] = r * sinf(a), star[i][3] = 0.86f + 0.28f * frand((uint32_t)i, 3);
+    }
+    nburst = 0;
+    const float mx = (P_FIREWORKS_X0 + P_FIREWORKS_X1) * 0.5f, mz = P_FIREWORKS_Z0 + 1;
+    // the first volley: one large on the stroke, behind the 2027. Then the sky is free
+    add_burst(T_MIDNIGHT, mx, 19.0f, mz, 15.5f, F_CHRYS, C_PINK, C_CYAN, 1.0f);
+    add_burst(B(62.5f), mx - 10, 18.0f, mz + 2, 10.0f, F_PEONY, C_RED, C_WHITE, 0.6f);
+    add_burst(B(62.75f), mx + 10, 18.5f, mz + 2, 10.0f, F_PEONY, C_GREEN, C_CYAN, 0.6f);
+    add_burst(B(63), mx - 1, 20.0f, mz, 14.5f, F_CHRYS, C_GOLD, C_ORANGE, 1.0f);
+    add_burst(B(63.5f), mx + 8, 18.5f, mz, 12.0f, F_PEONY, C_BLUE, C_PINK, 0.7f);
+    add_burst(B(63.5f) + BEAT, mx - 8, 19.0f, mz, 10.0f, F_RING, C_PINK, C_WHITE, 0.5f);
+    // over the houses across the road, for who looks at the faces
+    for (int i = 0; i < 8; i++) {
+        static const struct {
+            float   bar, x, y;
+            uint8_t kind, c, c2;
+        } f[8] = {{63.7f, 3, 17, F_PEONY, C_CYAN, C_WHITE}, {64, -2, 18, F_CHRYS, C_GOLD, C_ORANGE}, {64.25f, 6, 16, F_PEONY, C_PINK, C_RED}, {64.6f, 1, 18, F_PEONY, C_GREEN, C_CYAN},
+                  {72.35f, 2, 18, F_CHRYS, C_GOLD, C_RED}, {72.6f, -5, 17, F_PEONY, C_CYAN, C_BLUE}, {72.85f, 7, 17, F_PEONY, C_PINK, C_ORANGE}, {73.0f, 0, 19, F_CHRYS, C_GREEN, C_WHITE}};
+        add_burst(B(f[i].bar), f[i].x, f[i].y, -27.0f, 9.0f, f[i].kind, f[i].c, f[i].c2, 0.5f);
+    }
+    // the chorus: one every beat and a half
+    static const uint8_t kinds[10] = {F_PEONY, F_CHRYS, F_RING, F_CRACKLE, F_PEONY, F_WILLOW, F_PALM, F_PEONY, F_CRACKLE, F_RING};
+    for (int i = 2; i < 19; i++) {
+        const uint32_t s = (uint32_t)i;
+        const int      c = (i * 3 + 1) % C_COLOURS;
+        add_burst(B(64 + i * 0.375f), mx + (i & 1 ? 1 : -1) * (2 + 8 * frand(s, 21)), 16.0f + 6 * frand(s, 22), mz + 4 * frand(s, 23), 9.0f + 4 * frand(s, 24), kinds[i % 10], c, (c + 2) % C_COLOURS, 0.65f + 0.2f * (i % 2 == 0));
+    }
+    // the largest: three at once on each bar line, over all of the sky, others
+    // on the beats between. Two bars have a picture instead
+    for (int bar = 0; bar < 8; bar++) {
+        const float t = B(71 + bar);
+        static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_CHRYS, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_RED, C_GOLD};
+        static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, C_GOLD, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, C_CYAN, C_GOLD};
+        const int   flat = big[bar] == F_INVADER || big[bar] == F_PAC;
+        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? (big[bar] == F_PAC ? 1.0f : -3.0f) : 0), flat ? 19.0f : 20.0f, mz, flat ? 13.0f : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
+        if (!flat) {
+            const int k = big[bar] == F_WILLOW ? F_WILLOW : F_PEONY;
+            add_burst(t, mx - 14, 18.0f, mz + 2, 12.6f, k, left[bar], C_WHITE, 0.4f);
+            add_burst(t + 0.03f, mx + 14, 18.0f, mz + 2, 12.6f, k, right[bar], C_WHITE, 0.4f);
+        }
+        if (bar == 7) continue;
+        for (int i = 1; i < 4; i++) {
+            const uint32_t s = (uint32_t)(bar * 4 + i);
+            const int      k = kinds[(s * 3) % 10];
+            if ((flat && i < 3) || (bar == 3 && i > 1)) continue;  // the picture is looked at: nothing over it
+            add_burst(t + i * BEAT, mx + (s & 1 ? -1 : 1) * (flat || bar == 3 ? 16 : 5 + 7 * frand(s, 31)), 16.0f + 6 * frand(s, 32), mz + 4 * frand(s, 33), 9.5f + 3 * frand(s, 34), k == F_WILLOW ? F_PEONY : k, (int)(s * 5) % C_COLOURS,
+                      (int)(s * 5 + 3) % C_COLOURS, 0.6f);
+            if (i == 2 && !flat) add_burst(t + i * BEAT + 0.02f, mx + (s & 1 ? 1 : -1) * 10, 17.0f + 3 * frand(s, 35), mz, 11.0f, F_PEONY, (int)(s * 5 + 2) % C_COLOURS, (int)(s * 5 + 4) % C_COLOURS, 0.4f);
+        }
+    }
+    // the last ones, slow and gold
+    add_burst(B(79.25f), mx - 4, 19.0f, mz, 12.0f, F_WILLOW, C_GOLD, C_GOLD, 0.4f);
+    add_burst(B(79.75f), mx + 7, 17.0f, mz + 2, 9.0f, F_WILLOW, C_GOLD, C_GOLD, 0.3f);
+    // while the card is there: behind the eye, only their light comes by
+    for (int i = 0; i < 5; i++) add_burst(T_CARD + 0.9f + 2.6f * i, 0, 17, -40, 9.0f, F_WILLOW, (int)((uint8_t[5]){C_GOLD, C_CYAN, C_PINK, C_GREEN, C_GOLD}[i]), C_WHITE, 0.28f);
+    qsort(burst, (size_t)nburst, sizeof(burst[0]), by_time);
+}
+
+// The light of all of them on the street now, and the brightest
+static int behind(const float* o) {  // the houses across the road have fireworks too
+    return (o[0] - N.eye[0]) * N.ahead[0] + (o[2] - N.eye[2]) * N.ahead[1] < 0;
+}
+static float fire_light(float t) {
+    float sum = 0, best = 0;
+    burst_best = -1;
+    memset(burst_rgb, 0, sizeof(burst_rgb));
+    for (int i = 0; i < nburst; i++) {
+        const float a = t - burst[i].t;
+        if (a < 0 || a > 2.5f) continue;
+        const float quick = burst[i].kind == F_WILLOW || burst[i].kind == F_PALM ? 1.8f : 2.8f;
+        float       k = burst[i].light * smooth(-0.001f, 0.05f, a) * expf(-a * quick);
+        if (burst[i].kind == F_CRACKLE && a > 0.8f) k += burst[i].light * 0.35f * frand((uint32_t)(t * 25), 91) * (1 - smooth(1.5f, 2.2f, a));
+        sum += k;
+        if (k > best && !behind(burst[i].pos)) best = k, burst_best = i;
+        for (int j = 0; j < 3; j++) burst_rgb[j] += k * (0.45f + 0.55f * fire_c[burst[i].c][j]);
+    }
+    return sum;
+}
+
+// Pictures of stars, seen from the street: a nurd's fireworks
+static const char* const invader_px[8] = {"..#.....#..", "...#...#...", "..#######..", ".##.###.##.", "###########", "#.#######.#", "#.#.....#.#", "...##.##..."};
+static const char* const pac_px[9] = {"..#####..", ".#######.", "####.####", "######...", "####.....", "######...", "#########", ".#######.", "..#####.."};
+
+static void one_burst(const burst_t* f, float a) {
+    const float life = life_of(f->kind), old = a / life;
+    const float *c = fire_c[f->c], *c2 = fire_c[f->c2];
+    const float young = expf(-a * 5);  // white hot at first
+    const uint16_t head = rgbf(c[0] + young, c[1] + young, c[2] + young), tail = rgbf(c[0] * 0.85f, c[1] * 0.7f, c[2] * 0.7f), other = rgbf(c2[0] + young, c2[1] + young, c2[2] + young);
+    const float fade = 1 - smooth(f->kind >= F_INVADER ? 0.7f : 0.42f, 1, old);
+    const float *o = f->pos;
+    if (a < 0.5f) {  // the flash itself
+        part(o[0], o[1], o[2], f->r * (0.35f + a), rgbf(0.3f + 0.7f * c[0], 0.3f + 0.7f * c[1], 0.3f + 0.7f * c[2]), 0.75f * expf(-a * 9));
+        part(o[0], o[1], o[2], f->r * 0.12f, 0xFFFF, expf(-a * 12));
+    }
+    if (f->kind == F_INVADER || f->kind == F_PAC) {
+        if (np > FIRE_SHOWN - 100) return;  // it fades, and new ones want the place
+        const int          shut = f->kind == F_PAC && fmodf(a, 0.45f) < 0.16f;  // he eats
+        const char* const* px = f->kind == F_PAC ? pac_px : invader_px;
+        const int          rows = f->kind == F_PAC ? 9 : 8, cols = f->kind == F_PAC ? 9 : 11;
+        const float        e = 1 - expf(-a * 3.2f), step = f->r * 2 / 11 * e, fall = 0.25f * a * a;
+        for (int r = 0; r < rows; r++)
+            for (int i = 0; i < cols; i++) {
+                if (px[r][i] != '#' && !(shut && r >= 2 && r <= 6 && i > 4 && i < 9 && i + abs(r - 4) / 2 < 9)) continue;
+                const float w = 0.85f + 0.15f * sinf(a * 14 + r * 3 + i * 5);
+                part(o[0] + (i - (cols - 1) * 0.5f) * step, o[1] + ((rows - 1) * 0.5f - r) * step - fall, o[2], 0.5f + 0.6f * e, head, fade * w);
+            }
+        for (int i = 0; f->kind == F_PAC && i < 3; i++)  // what he eats next
+            if (a < 0.9f + i * 0.45f) part(o[0] + (6.2f + i * 2.6f - a * 2.2f) * step, o[1] - fall, o[2], 0.9f, 0xFFFF, smooth(0.2f, 0.5f, a));
+        return;
+    }
+    // Trails: where each star was a little while ago. Few when there is much already.
+    int trail = f->kind == F_CHRYS ? (a > 1.1f ? 2 : 4) : f->kind == F_WILLOW ? 5 : f->kind == F_PALM ? 7 : 2;
+    int every = f->kind == F_WILLOW ? 2 : f->kind == F_PALM ? 9 : f->kind == F_CHRYS ? (f->r > 12 ? 1 : 2) : f->r < 12.5f && f->t > T_DROP2 - 0.1f ? 2 : 1;
+    // The stage shows 512 at most. What does not fit gets thinner, all round,
+    // the older ones first: they come last
+    if (f->kind == F_CHRYS && f->r > 16) trail = 2;
+    while (np + (STARS + every - 1) / every * trail > FIRE_SHOWN) {
+        if (trail > 1) trail--;
+        else if (++every > 3) return;
+    }
+    const float drag = f->kind == F_WILLOW ? 1.5f : f->kind == F_PALM ? 1.7f : 2.4f, g = f->kind == F_WILLOW ? 1.9f : f->kind == F_PALM ? 2.4f : 1.3f;
+    const float back = f->kind == F_WILLOW ? 0.14f : f->kind == F_PALM ? 0.06f : 0.07f;
+    float e[7], fall[7], k[7];
+    for (int n = 0; n < trail; n++) {
+        const float b = maxf(0, a - n * back);
+        e[n] = f->r * (1 - expf(-b * drag)), fall[n] = g * (b - (1 - expf(-b * 1.2f)) / 1.2f) * 1.5f;
+        k[n] = fade * (1 - n / (float)trail) * (n ? 0.7f : 1);
+        if (a < 0.16f) k[n] *= n ? 0 : 0.25f + a * 4.7f;  // the flash is enough
+    }
+    const uint32_t seed = (uint32_t)(f->t * 16);
+    for (int i = 0; i < STARS; i += every) {
+        const float* d = star[(i + seed) % STARS];
+        float        x = d[0], y = d[1], z = d[2], s = d[3];
+        uint16_t     col = head;
+        float        size = f->r > 14.6f ? 0.66f : f->r > 12 ? 0.58f : 0.42f, kk = 1;
+        if (f->kind == F_RING) {
+            if (i < 56) {  // a ring, tilted
+                const float q = i * (2 * PI / 56), u = 0.35f + 0.6f * frand(seed, 5), v = 0.5f * frand(seed, 6);
+                x = cosf(q), y = sinf(q) * u + x * v, z = sinf(q) * 0.5f, s = 1;
+            } else s *= 0.42f, col = other;
+        } else if (f->kind == F_PEONY && i % (3 * every) == 0) s *= 0.5f, col = other;
+        else if (f->kind == F_CHRYS && old > 0.5f) kk = 0.75f + 0.5f * sinf(a * 34 + i * 2.4f);
+        else if (f->kind == F_PALM) {
+            const float q = i * (2 * PI / STARS) + seed;
+            x = cosf(q), y = 0.60f + 0.3f * d[1], z = sinf(q) * 0.6f, s = 1, size = 0.70f;
+        } else if (f->kind == F_CRACKLE && old > 0.45f) {
+            kk = frand((uint32_t)(i * 31) + (uint32_t)(a * 25), seed) > 0.70f ? 2.5f : 0.10f, col = 0xFFFF;
+        } else if (f->kind == F_PEONY && old > 0.6f) kk = 0.6f + 0.6f * sinf(a * 40 + i * 2.4f);
+        for (int n = 0; n < trail; n++)
+            part(o[0] + x * s * e[n], o[1] + y * s * e[n] - fall[n], o[2] + z * s * e[n], n ? size * (f->kind == F_PALM ? 1 - n * 0.1f : 0.62f) : size, n ? tail : col, k[n] * kk);
+    }
+}
+static void fireworks(float t) {
+    // the newest first: when there are too many, the old ones lose
+    for (int i = nburst - 1; i >= 0; i--) {
+        const burst_t* f = &burst[i];
+        const float    a = t - f->t;
+        if (a >= life_of(f->kind) || behind(f->pos)) continue;
+        if (a >= 0) {
+            one_burst(f, a);
+            continue;
+        }
+        const float up = 1.25f;  // the rocket, from behind the house
+        if (a < -up) continue;
+        const float x0 = f->pos[0] * 0.8f + 0.8f;
+        for (int n = 0; n < 7; n++) {
+            const float u = (a + up) / up - n * 0.035f;
+            if (u < 0) break;
+            const float h = 1 - (1 - u) * (1 - u) * 0.9f - 0.1f * (1 - u);
+            part(mixf(x0, f->pos[0], u) + (n ? 0.10f * sinf(n * 9 + t * 30) : 0), f->pos[1] * h, f->pos[2], n ? 0.15f : 0.26f, n ? rgbf(1, 0.55f, 0.2f) : rgbf(1, 0.9f, 0.7f), 1 - n * 0.13f);
+        }
+    }
+    // the smoke they leave, lit by the next ones
+    const float smoke = smooth(T_MIDNIGHT + 2, T_MIDNIGHT + 8, t) * (1 - 0.8f * smooth(T_CARD, T_END, t));
+    for (int i = 0; i < 5 && smoke > 0; i++) {
+        const float k = smoke * (0.07f + 0.10f * N.flash), drift = fmodf(t * 0.35f + i * 5.3f, 26) - 13;
+        part(2 + drift, 12.5f + 2.5f * sinf(i * 2.1f + t * 0.1f), 16, 4.2f, rgbf(0.55f, 0.52f, 0.60f), k * (1 - fabsf(drift) / 13));
+    }
+}
+
+static const float bulb_c[5][3] = {{1.0f, 0.62f, 0.25f}, {1.0f, 0.22f, 0.30f}, {0.30f, 1.0f, 0.42f}, {0.30f, 0.58f, 1.0f}, {1.0f, 0.86f, 0.35f}};
+static void bulbs(void) {
+    const float(*bulb)[4];
+    const int   n = set_bulbs(&bulb), beat = (int)floorf(N.b);
+    for (int i = 0; i < n; i++) {
+        const float* b = bulb[i];
+        const float* c = bulb_c[(int)b[3] % 5];
+        const float  dx = b[0] - N.eye[0], dy = b[1] - N.eye[1], dz = b[2] - N.eye[2];
+        if (dx * dx + dy * dy + dz * dz < 1.2f || !set_sees(N.eye, b, 0.05f, N.what)) continue;  // not on the lens
+        const float on = N.lamps * N.fade, k = N.party && (i + beat) % 4 == 0 ? 0.55f + 0.45f * N.kick : 0.45f;
+        part(b[0], b[1], b[2], 0.026f, rgbf(1, 0.95f, 0.85f), on);
+        part(b[0], b[1], b[2], 0.13f, rgbf(c[0], c[1], c[2]), k * on);
+    }
+}
+static void lanterns(void) {
+    const float(*at)[3];
+    const int   n = set_lanterns(&at);
+    for (int i = 0; i < n; i++) {
+        if (!set_sees(N.eye, at[i], 0.05f, N.what)) continue;
+        const float big = i == 4 ? 0.9f : i == 5 ? 0.45f : 0.32f;
+        part(at[i][0], at[i][1], at[i][2], big, i == 4 ? rgbf(0.75f, 0.80f, 1) : rgbf(1, 0.66f, 0.30f), 0.34f * N.fade);
+    }
+}
+
+// Breath in the cold
+static void breath(int who, float t, float k) {
+    static const float mouth[3] = {0, 0.07f, 0.16f};
+    float              m[3], f[3];
+    const float        ahead[3] = {0, 0.05f, 0.55f};
+    crew_point(who, B_HEAD, mouth, m), crew_point(who, B_HEAD, ahead, f);
+    const float a = fmodf(t + frand((uint32_t)who, 8) * 2.4f, 2.4f) / 1.3f;
+    if (a > 1) return;
+    for (int i = 0; i < 2; i++) {
+        const float u = clampf(a - i * 0.12f, 0, 1);
+        part(mixf(m[0], f[0], u * 0.8f), mixf(m[1], f[1], u) + 0.10f * u, mixf(m[2], f[2], u * 0.8f), 0.05f + 0.11f * u, rgbf(0.75f, 0.80f, 0.95f), k * 0.30f * smooth(0, 0.15f, u) * (1 - u));
+    }
+}
+static stage_actor_t* here[STAGE_ACTORS];
+static int            nhere, who_here[STAGE_ACTORS];
+static int            cold;  // they are in the street
+
+static int all_sparks(void) {
+    np = 0;
+    const float t = N.t;
+    if (N.lamps > 0) bulbs();
+    lanterns();
+    if (N.door > 0 && t < T_SPACE && N.outside) {  // the warm air in the doorway
+        part(DOOR_X, 1.1f, P_HALL_Z0, 0.75f, rgbf(1, 0.62f, 0.26f), 0.16f * N.door);
+        part(DOOR_X, 0.6f, P_HALL_Z0, 0.6f, rgbf(1, 0.58f, 0.22f), 0.14f * N.door);
+    }
+    if (t > T_LIGHT && t < T_DOOR + 2) {  // a light behind the curtain: somebody comes
+        const float k = smooth(T_LIGHT, T_LIGHT + 0.15f, t) * (0.9f + 0.1f * sinf(t * 23));
+        const float x = mixf(1.2f, DOOR_X, smooth(T_LIGHT + 0.3f, T_DOOR - 0.7f, t));
+        part(x, 1.5f, -0.05f, 0.62f, rgbf(1, 0.66f, 0.28f), 0.50f * k * (1 - smooth(T_DOOR, T_DOOR + 0.6f, t)));
+    }
+    for (int i = 0; cold && i < nhere; i++)
+        if (who_here[i] < PEOPLE) breath(who_here[i], t, N.fade);
+    if (t > B(50.4f) && t < B(52)) {  // the tap runs
+        for (int i = 0; i < 12; i++) {
+            const float u = (i + fmodf(t * 9, 1)) / 12;
+            part(SPOUT_X + 0.002f * sinf(i * 4 + t * 20), mixf(P_BAR_H + 0.25f, P_BAR_H + 0.12f, u), SPOUT_Z, 0.013f, rgbf(1, 0.72f, 0.20f), 0.9f);
+        }
+    }
+    // the fireworks last: there can be more of them than the stage shows
+    if (N.outside && t > T_MIDNIGHT - 1.4f) fireworks(t);
+    return np;
+}
+
+// The bloom of the brightest burst: a soft round picture, added
+#define BLOOM 48
+static uint16_t bloom_px[BLOOM * BLOOM];
+static float    bloom_c[3];
+static void bloom(void) {
+    for (int y = 0; y < BLOOM; y++)
+        for (int x = 0; x < BLOOM; x++) {
+            const float u = (x + 0.5f) * 2 / BLOOM - 1, v = (y + 0.5f) * 2 / BLOOM - 1, k = maxf(0, 1 - u * u - v * v);
+            bloom_px[y * BLOOM + x] = rgbf(bloom_c[0] * k * k, bloom_c[1] * k * k, bloom_c[2] * k * k);
+        }
+}
+
+// ---------------------------------------------------------------- the picture
+
+static uint64_t (*clock_us)(void);
+static uint32_t setup_us;
+void story_set_clock(uint64_t (*now_us)(void)) {
+    clock_us = now_us;
+}
+uint32_t story_setup_us(void) {
+    return setup_us;
+}
+uint32_t story_length_ms(void) {
+    return (uint32_t)(T_END * 1000);
+}
+
+static void state(float t) {
+    N.t = t, N.b = song_beat(t);
+    N.door = door_at(t);
+    N.kick = expf(-(N.b - floorf(N.b)) * 4.0f);
+    N.fade = smooth(0.2f, 2.4f, t) * (1 - smooth(T_END - 1.6f, T_END - 0.1f, t));
+    if (t >= B(79) - 0.02f) N.lamps = t < T_CARD;
+    else N.lamps = t < B(41) || t >= B(49) ? 1 : 0.5f;
+}
+
+void story_render(uint16_t* fb, uint32_t t_ms) {
+    const uint64_t t0 = clock_us != NULL ? clock_us() : 0;
+    meter_lap(M_NONE);
+    const float t = t_ms / 1000.0f;
+    state(t);
+    if (t < T_DROP) newcomer_place(t);
+    float         pos[3], at[3], focal;
+    const shot_t* shot = camera(t, pos, at, &focal);
+#ifndef ESP_PLATFORM
+    const char* look = getenv("STORY_LOOK");  // x,y,z,x,y,z[,focal]: a camera by hand
+    if (look) sscanf(look, "%f,%f,%f,%f,%f,%f,%f", &pos[0], &pos[1], &pos[2], &at[0], &at[1], &at[2], &focal);
+#endif
+    memcpy(N.eye, pos, sizeof(N.eye));
+    N.what    = N.door > 0 ? SET_DOOR_OPEN : 0;
+    N.outside = (set_zones(pos) & SET_STREET) != 0;
+    const float dx = at[0] - pos[0], dy = at[1] - pos[1], dz = at[2] - pos[2], level = sqrtf(dx * dx + dz * dz) + 1e-3f;
+    N.ahead[0] = dx / level, N.ahead[1] = dz / level;
+    N.flash = fire_light(t);
+    light_t L = lights[shot->light];
+    if (shot->who == who_come_in) {  // the party's light comes up as N_NEW steps into the room, on the chorus
+        const light_t* P = &lights[L_PARTY];
+        const float    k = smooth(T_SPACE - 0.10f, T_SPACE + 0.15f, t);
+        L.ka = mixf(L.ka, P->ka, k), L.kb = mixf(L.kb, P->kb, k), L.beat = P->beat * k, L.fire = mixf(L.fire, P->fire, k);
+    }
+    N.party = L.beat > 0.2f;
+    const stage_cam_t cam = {.pos = {pos[0], pos[1], pos[2]}, .yaw = atan2f(dx, dz), .pitch = atan2f(dy, level), .focal = focal * (1 + (N.party ? 0.018f * N.kick : 0))};
+
+    // who is there, and of them who can be seen from here
+    meter_lap(M_SCENE);
+    crew_begin();
+    leaf_there = nput = 0;
+    shot->who(t);
+    leaf();  // a doorway without it is a hole
+    stage_actor_t* const* all;
+    const int             n = crew_actors(&all);
+    nhere = 0;
+    for (int i = 0; i < n && nhere < STAGE_ACTORS; i++) {
+        const float mid[3] = {all[i]->pos[0], all[i]->pos[1] + all[i]->centre, all[i]->pos[2]};
+        if (!set_sees(pos, mid, all[i]->radius * 0.8f, N.what)) continue;
+        who_here[nhere] = put_who[i], here[nhere++] = all[i];
+    }
+    meter_lap(M_CREW);
+    // the LEDs go round on the beat, in the loud parts on every one
+    const int loud = (t >= T_DROP && t < T_WEEK) || (t >= T_BAR && t < T_COUNT);
+    set_bar_hue((int)floorf(loud ? N.b : N.b / 4));
+
+    stage_set_t set = {.shadow_from = {L.from[0], L.from[1], L.from[2]}, .shadow = 0.75f, .t = t};
+    set_show(&set, pos, N.what);
+    const int   fire = shot->light == L_FIRE || shot->light == L_AFTER || shot->light == L_CARD;
+    const float num = t >= T_COUNT && t < T_MIDNIGHT ? expf(-fmodf(t - T_COUNT, T_COUNT_STEP) * 5) : N.kick;
+    const float kb  = L.kb + L.beat * num + (shot->light == L_NIGHT ? 0.10f * N.door : 0);
+    for (int k = 0; k < 3; k++) {
+        set.ka[k]  = N.fade * L.ka;
+        set.kb[k]  = N.fade * minf(kb + (fire ? 1.1f * burst_rgb[k] : 0), 1.25f);
+        set.sky[k] = N.fade * (shot->light == L_FIRE ? 0.72f + 0.9f * minf(burst_rgb[k], 1) : 1);  // a darker sky: more colour in the stars; it lights up with them
+    }
+    stage_glow_t glow = {{0}, {0, 0}, BLOOM, BLOOM, bloom_px};
+    if (fire && N.flash > 0.12f && burst_best >= 0) {
+        const burst_t* b = &burst[burst_best];
+        const float k = minf(N.flash, 1) * (t >= T_DROP2 && t < B(79) ? 0.70f : 0.48f) * N.fade;
+        for (int j = 0; j < 3; j++) bloom_c[j] = k * (0.25f + 0.75f * fire_c[b->c][j]);
+        glow.size[0] = glow.size[1] = 20;
+        glow.pos[0] = b->pos[0], glow.pos[1] = b->pos[1] - 10, glow.pos[2] = b->pos[2] + 1;
+    }
+
+    // What moves is lit here. The lamps come from above and from the camera's
+    // side, so that faces show; the party's or the fireworks' light from L.from
+    const float   fx = -N.ahead[0], fz = -N.ahead[1];
+    stage_frame_t f = {
+        .cam = cam, .set = &set, .glow = glow.size[0] > 0 ? &glow : NULL, .flame = bloom, .parts = parts, .sparks = all_sparks, .actors = here, .nactors = nhere,
+        .light = {.mood = L.mood, .ambient = L.ambient * N.fade, .sun = {L.sun * N.fade * (0.45f * fx + 0.3f * fz), L.sun * N.fade * 0.75f, L.sun * N.fade * (0.45f * fz - 0.3f * fx)},
+                  .fire_pos = {L.from[0], L.from[1], L.from[2]}, .fire = N.fade * L.fire * (fire ? 2.6f * minf(N.flash, 1.1f) : kb), .fire_radius = fire || L.mood == 1 ? 30 : 9},
+    };
+    cold = L.mood == 1;
+    choose_size(fb, shot->how & SMALL, &f.w, &f.h);
+    setup_us = clock_us != NULL ? (uint32_t)(clock_us() - t0) : 0;
+    stage_draw(fb, &f);
+}
+
+// ---------------------------------------------------------------- the words
+
+// Every word's picture is made while the story loads: nothing is allocated
+// while it plays. Two each: the letters, and a soft dark edge under them.
+typedef struct {
+    ov_image_t *img, *halo;
+    int         r;
+} word_t;
+enum {
+    W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
+    W_DOTS, W_TOK, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
+};
+static word_t      word[W_ALL];
+static ov_image_t *logo, *title, *shade;
+
+static const struct {
+    const text_font_t* font;
+    const char*        s;
+    int                y;
+    uint32_t           rgb;
+} card[W_CARD_END - W_CARD] = {
+    {&font_big, "28 December 2026 – 3 January 2027", 116, 0xFFCF3F},
+    {&font_small_hi, "Het Volkshuis, Vergersweg 22-24", 170, 0xFFF4DC},
+    {&font_small_hi, "6707 HT Wageningen", 206, 0xFFF4DC},
+    {&font_big, "Bring your own chaos.", 256, 0xFF5A4A},
+    {&font_small_hi, "Signed up: buZz, dreamer, bigmac,", 312, 0xFFF4DC},
+    {&font_small_hi, "nooitaf, surrounder, Anus, rbt,", 348, 0xFFF4DC},
+    {&font_small_hi, "bavrogar & dáin", 384, 0xFFF4DC},
+    {&font_small_hi, "nurdspace.nl/NURD_AND_NEW_2026", 434, 0xFFCF3F},
+};
+
+// The card's dark side, under its words: as dark as it gets to the left, gone
+// at its right edge, where somebody waves
+#define SHADE_W 580
+static void make_shade(void) {
+    shade = overlay_image_alloc_a8(SHADE_W, OV_H);
+    for (int x = 0; shade != NULL && x < SHADE_W; x++) memset(shade->a8 + x * OV_H, (int)(185 * (1 - smooth(370, SHADE_W, (float)x))), OV_H);
+}
+
+// The letters as alpha, column by column from the bottom up, as the PPA takes them
+static ov_image_t* letters(const text_font_t* font, const char* s) {
+    ov_image_t* img = overlay_image_alloc_a8((text_width(font, s) + 5) & ~1, text_height(font));
+    int         x   = 2;
+    while (img != NULL && *s) {
+        const text_glyph_t* g = text_next(font, &s);
+        if (g == NULL) continue;
+        for (int col = 0; col < g->w * font->cell; col++) {
+            const int px = x + g->xoff * font->cell + col;
+            if (px < 0 || px >= img->w) continue;
+            uint8_t* to = img->a8 + px * img->h + img->h - 1;
+            for (int row = 0; row < img->h; row++, to--) {
+                const uint8_t a = text_alpha(font, g, col, row);
+                if (a > *to) *to = a;
+            }
+        }
+        x += g->adv * font->cell;
+    }
+    return img;
+}
+static void make(int id, const text_font_t* font, const char* s, int r) {
+    word_t* w = &word[id];
+    if ((w->img = letters(font, s)) == NULL || r == 0) return;
+    w->r    = r;
+    w->halo = overlay_image_alloc_a8(w->img->w + 2 * r, w->img->h + 2 * r);
+    // kept by columns: its height is the width of a row
+    if (w->halo != NULL && !text_halo(w->img->a8, w->img->h, w->img->w, r, w->halo->a8)) overlay_image_free(w->halo), w->halo = NULL;
+}
+static void make_words(void) {
+    static int done;
+    if (done++) return;
+    for (int i = 0; i < WORDS; i++) make(i, &font_small_hi, song_words[i].text, 6);
+    make(W_PRESENTS, &font_small_hi, "NURDspace presents", 6);
+    make(W_2026, &font_big_hi, "2026", 8);
+    make(W_STARTS, &font_small_hi, "The new year starts at NURDspace", 6);
+    make(W_2027, &font_huge_hi, "2027", 12);
+    make(W_DOTS, &font_big_hi, "...", 8);
+    make(W_TOK, &font_big_hi, "TOK", 8);
+    make_shade();
+    static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
+    for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
+    for (int i = 0; i < W_CARD_END - W_CARD; i++) make(W_CARD + i, card[i].font, card[i].s, i == 0 ? 6 : 0);
+    for (int i = 0; i < 10; i++) {
+        char s[4];
+        snprintf(s, sizeof(s), "%d", 10 - i);
+        make(W_COUNT10 + i, &font_huge_hi, s, 12);
+    }
+}
+
+static void show(ov_frame_t* f, int id, int x, int y, float k, uint32_t rgb) {  // x < 0: in the middle
+    const word_t* w = &word[id];
+    if (k <= 0.01f || w->img == NULL) return;
+    const int a = (int)(clampf(k, 0, 1) * 255);
+    if (x < 0) x = (OV_W - w->img->w) / 2;
+    if (w->halo != NULL) overlay_add_a8(f, w->halo, x - w->r, y - w->r, w->halo->w, w->halo->h, a * 5 / 6, 0x0B0C22);
+    overlay_add_a8(f, w->img, x, y, w->img->w, w->img->h, a, rgb);
+}
+static float shown(float t, float from, float to, float soft) {  // in, stay, out
+    return smooth(from, from + soft, t) * (1 - smooth(to - soft, to, t));
+}
+
+void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
+    const float    t     = t_ms / 1000.0f;
+    const uint32_t cream = 0xFFF4DC, yellow = 0xFFCF3F;
+    if (logo != NULL && t < T_TITLE) {
+        const float k = shown(t, -1, T_TITLE - 0.15f, 0.5f);
+        if (k > 0.01f) overlay_add(f, logo, (OV_W - logo->w) / 2, 60, logo->w, logo->h, (int)(k * 255), false);
+        show(f, W_PRESENTS, -1, 360, shown(t, 1.0f, T_TITLE - 0.15f, 0.5f), cream);
+    }
+    if (title != NULL && t >= T_TITLE && t < B(2.5f)) {  // it lands on the first kick
+        const float out = 1 - smooth(B(2.5f) - 0.3f, B(2.5f), t), in = 1 - smooth(0, 0.22f, t - T_TITLE);
+        const float s = 1 - 0.375f * in;
+        const int   w = overlay_scaled(title->w, s), h = overlay_scaled(title->h, s);
+        overlay_add(f, title, (OV_W - w) / 2, 24 + (title->h - h) / 2, w, h, (int)(255 * out * minf(1, (t - T_TITLE) * 12)), false);
+        show(f, W_2026, -1, 150, smooth(T_TITLE + 2 * BEAT, T_TITLE + 2 * BEAT + 0.1f, t) * out, yellow);
+        show(f, W_STARTS, -1, 424, smooth(T_TITLE + BAR, T_TITLE + BAR + 0.4f, t) * out, cream);
+    }
+    const float end = 1 - smooth(T_END - 1.4f, T_END - 0.3f, t), k = smooth(T_CARD, T_CARD + 0.5f, t) * end;
+    if (t >= T_CARD) overlay_add_a8(f, shade, 0, 0, SHADE_W, OV_H, (int)(255 * k), 0x07081A);  // under all words
+    for (int i = 0; i < WORDS; i++) {
+        // one line at a time: gone before the next comes
+        float to = song_words[i].to + 0.3f;
+        if (i + 1 < WORDS && to > song_words[i + 1].from - 0.2f) to = song_words[i + 1].from - 0.2f;
+        if (i == WORDS - 1) to = T_CARD + 1.0f;
+        if (t >= song_words[i].from - 0.2f && t < to) show(f, i, -1, 426, shown(t, song_words[i].from - 0.2f, to, 0.2f), song_words[i].loud ? yellow : cream);
+    }
+    // what is heard, and what is not
+    show(f, W_DOTS, 407, 64, shown(t, B(12.85f), B(13.25f), 0.05f), cream);
+    for (int i = 0; i < 9 && t > T_KNOCKS && t < T_LIGHT; i++) {
+        const float rap = T_KNOCKS + (i / 3) * MOVE_KNOCK_PERIOD + 0.3f + 0.25f * (i % 3);
+        static const int16_t at[3][3][2] = {{{480, 20}, {580, 80}, {500, 150}}, {{330, 10}, {400, 70}, {310, 130}}, {{540, 30}, {590, 80}, {520, 130}}};
+        show(f, W_TOK, at[i / 3][i % 3][0], at[i / 3][i % 3][1], smooth(rap - 0.03f, rap + 0.02f, t) * (1 - smooth(rap + 0.35f, rap + 0.5f, t)), i % 3 == 1 ? yellow : 0xFF5A4A);
+    }
+    // the days
+    static const struct {
+        float from, to;
+    } day[6] = {{B(41), B(42)}, {B(42), B(44.5f)}, {B(44.5f), B(47)}, {B(80.5f), B(81.5f)}, {B(81.5f), B(83)}, {B(83), B(85)}};
+    for (int i = 0; i < 6; i++)
+        if (t >= day[i].from && t < day[i].to) show(f, W_D29 + i, 30, 24, shown(t, day[i].from - 0.1f, day[i].to + 0.1f, 0.2f), yellow);
+    // ten to one
+    static const uint32_t hot[10] = {0xFF5A4A, 0xFF8A2E, 0xFFC23A, 0xB8E63C, 0x4BE06E, 0x35E0C8, 0x45B4FF, 0x8A8CFF, 0xC878FF, 0xFF6FC8};
+    if (t >= T_COUNT - 0.02f && t < T_MIDNIGHT - 0.02f) {
+        const float u = (t + 0.02f - T_COUNT) / T_COUNT_STEP;
+        const int   n = (int)u;
+        static const int16_t at[10] = {-1, -1, 560, 560, 60, 60, -1, -1, -1, -1};  // beside the door and the house
+        if (n < 10) show(f, W_COUNT10 + n, at[n], 28, 1 - smooth(0.86f, 1.0f, u - n), hot[n]);
+    }
+    show(f, W_2027, -1, 28, smooth(T_MIDNIGHT - 0.02f, T_MIDNIGHT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // the blow after "one"; then the sky is free
+    if (t < T_CARD) return;
+    // the card: what and where at once, the rest after the last line is sung
+    const float later = smooth(T_CARD + 1.1f, T_CARD + 1.7f, t) * end;
+    if (title != NULL) overlay_add(f, title, 15, 16, overlay_scaled(title->w, 11 / 16.0f), overlay_scaled(title->h, 11 / 16.0f), (int)(255 * k), false);
+    show(f, W_2026, 540, 8, k, yellow);  // with its halo just inside: the PPA leaves out what stands over the edge
+    for (int i = 0; i < W_CARD_END - W_CARD; i++) show(f, W_CARD + i, 21, card[i].y, i < 4 ? k : later, card[i].rgb);
+    if (logo != NULL) overlay_add(f, logo, 706, 400, overlay_scaled(logo->w, 4 / 16.0f), overlay_scaled(logo->h, 4 / 16.0f), (int)(255 * k), false);
+}
+
+// ---------------------------------------------------------------- the files
+
+// The actors' colours in the light of a mood: 0 the lamps inside and the
+// party's light, 1 the street at night and the fireworks
+static void dress(void) {
+    static const float night[2][3] = {{1.08f, 0.98f, 0.86f}, {1.04f, 0.93f, 0.90f}};
+    static const float fire[2][3]  = {{1.25f, 0.62f, 1.05f}, {1.30f, 1.12f, 0.92f}};
+    for (int m = 0; m < 2; m++) stage_actor_texture(m, crew_texture(), night[m], fire[m]);
+}
+
+int story_load(int what, uint8_t* b, size_t size) {
+    make_words();
+    if (what == STORY_LOGO) return (logo = overlay_image_load(b, (uint32_t)size)) != NULL ? 0 : fail("not an image");
+    if (what == STORY_TITLE) return (title = overlay_image_load(b, (uint32_t)size)) != NULL ? 0 : fail("not an image");
+    if (what == STORY_SET) {
+        fireworks_init();
+        return set_load(b, size) == 0 ? 0 : fail(set_error());
+    }
+    if (what != STORY_CREW) return fail("what is this?");
+    if (crew_load(b, size) != 0) return fail(crew_error());
+    dress();
+    return 0;
+}

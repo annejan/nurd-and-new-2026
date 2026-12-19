@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: MIT
+//
+// NURD AND NEW 2026: the story of the invitation. A night on the Vergersweg,
+// a doorbell that does not work, the space, the bar, the countdown and the
+// fireworks. In step with one song, music.wav (src/story_song.h).
+
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+struct ov_frame_s;
+
+// What it is made of, and the names of the files. Only the set is a must;
+// each blob stays in memory, 64-byte aligned (the logo and the title are
+// copied). The first call also makes the pictures of all words: call
+// overlay_set_alloc before it.
+enum { STORY_SET, STORY_CREW, STORY_LOGO, STORY_TITLE, STORY_FILES };
+#define STORY_FILE_NAMES {"set.bin", "crew.bin", "logo.ov", "title.ov"}
+// 0, or -1 with a message in story_error()
+int         story_load(int what, uint8_t* blob, size_t size);
+const char* story_error(void);
+// The time before the renderer starts: who is where, the bones
+void     story_set_clock(uint64_t (*now_us)(void));
+uint32_t story_setup_us(void);
+uint32_t story_length_ms(void);
+// Draws into fb, which has room for DEMO_W x DEMO_H. The crowded shots are
+// drawn smaller, to keep the pace: story_size() is for who shows the picture.
+void story_render(uint16_t* fb, uint32_t t_ms);
+void story_size(const uint16_t* fb, int* w, int* h);
+enum { STORY_AS_PLANNED, STORY_LARGE, STORY_SMALL };
+void story_set_size(int which);  // for measurements
+// The words, at OV_W x OV_H (src/overlay.h)
+void story_overlay(struct ov_frame_s* f, uint32_t t_ms);

@@ -1,0 +1,67 @@
+# NURD AND NEW 2026
+
+A real-time 3D demo for the Tanmatsu badge (ESP32-P4, no GPU). It is the
+invitation to [NURD AND NEW 2026](https://nurdspace.nl/NURD_AND_NEW_2026),
+28 December 2026 - 3 January 2027, at NURDspace, Het Volkshuis, Vergersweg
+22-24, Wageningen. One nurd with a backpack finds a doorbell that does not
+work, a door that opens and a bar that is a rainbow: 2 minutes and 46 seconds,
+one song. Bring your own chaos.
+
+## What is in it
+
+- The space to its real floor plan, from its own
+  [3D model](https://github.com/NURDspace/nurdspace-vr) and a street photo,
+  with light baked by Blender's Cycles. Each texel holds two pictures of the
+  light: the lamps, and the party or the flash of the fireworks.
+- Eight people on skeletons, drawn and moved by code.
+- The renderer of the PonyCamp demo 2027 (`src/stage.c`): both cores, tiles
+  in internal RAM. The picture is 400x240 or 320x192; the PPA scales it to the
+  800x480 panel and puts the words on top at full resolution.
+- A song made with ACE-Step 1.5, streamed from the SD card (IMA ADPCM).
+
+## Build
+
+The badge (ESP-IDF 6.0.2, badge-bsp 2.0.3):
+
+    git submodule update --init
+    make build DEVICE=tanmatsu
+    make install DEVICE=tanmatsu
+
+The desktop (SDL2), same C code:
+
+    make -C desktop
+    ./desktop/story               # Esc quits
+    ./desktop/story --bench
+    ./desktop/story --shot 155 card.ppm
+
+The video:
+
+    ./desktop/story --video 25 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 800x480 -r 25 -i - \
+        -i data/story/music.flac -c:v libx264 -crf 20 -pix_fmt yuv420p -c:a aac -b:a 192k -t 166 story.mp4
+
+## Data
+
+The data is not in this repository. Download
+[nurdnew2026.zip](https://annejan.com/media/nurdnew2026.zip) (11 MB):
+
+- The badge: unzip it in the root of the SD card. That makes `/sd/nurdnew/`
+  and, with the app and its icons, `/sd/apps/com.annejan.nurdandnew2026/`.
+- The desktop: put the files of its `nurdnew/` in `data/story/`.
+
+Or make it yourself, in `data/story/`:
+
+| File | From |
+|---|---|
+| `set.bin` | `blender -b --factory-startup --python tools/space/bake.py -- $PWD/data/bake all 1 0` (about 5 minutes on 16 cores), then `python3 tools/space/pack.py data/bake data/story` |
+| `crew.bin` | `python3 tools/space/crew.py data/story/crew.bin` |
+| `logo.ov`, `title.ov` | `tools/look.py` makes the pictures, `tools/img2ov.py` packs them |
+| `music.wav`, `music.flac` | `python3 tools/space/song.py cut a1` |
+
+`make zip` makes the download from `data/story/` and a release build.
+
+All places are in `tools/space/places.py`; it makes `src/places.h`.
+
+## Licence
+
+Code MIT, fonts OFL-1.1 (Jersey 10, Barlow Semi Condensed), small files
+CC0-1.0. See `REUSE.toml`.

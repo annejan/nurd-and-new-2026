@@ -1,0 +1,13 @@
+build/
+managed_components/
+sdkconfig_tanmatsu*
+dependencies.lock
+data/
+.IDF_PATH
+badgelink/
+desktop/setview
+desktop/castview
+desktop/story
+desktop/*.o
+__pycache__/
+ref/
