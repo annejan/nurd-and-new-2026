@@ -673,6 +673,49 @@ static void who_yolo_all(float t) {  // and all of them
         put(i, x, 0, z, facing(x, z, N.eye[0], N.eye[2]), &p);
     }
 }
+// Flying: the party is in every room at once, and who is near looks at you
+static float near_eye(float x, float z) {
+    const float dx = x - N.eye[0], dz = z - N.eye[2];
+    return 1 - smooth(1.6f, 3.0f, sqrtf(dx * dx + dz * dz));
+}
+static void who_fly(float t) {
+    pose_t p, q;
+    leaf();
+    if (!N.outside) cat_on_sill();
+    // the desks: two at work, one asleep
+    static const int8_t sits[3] = {1, 2, 0};
+    for (int i = 0; i < 2; i++) {
+        const float* s = p_seats[sits[i]];
+        const int    who = at_desk[sits[i]];
+        move_sit_type(&p, who, t, N.b, SEAT_TO_DESK, P_KEYS);
+        pose_look(&p, who, s[0], 0, s[1], s[2], N.eye, near_eye(s[0], s[1]));
+        put(who, s[0], 0, s[1], s[2], &p);
+    }
+    at_keyboard(N_TALL, sits[2], t);
+    // the bar
+    const float at_bar = near_eye(p_stools[1][0], p_stools[1][1]);
+    on_stool(N_BEARD, 1, t, N.eye, at_bar, 1);
+    tender(t, p_bartender[0], N.eye, near_eye(p_bartender[0], p_bartender[1]));
+    // the floor, and the street
+    static const struct {
+        int   who, style;
+        float x, z;
+    } d[3] = {{N_NEW, 0, 2.5f, 4.9f}, {N_BLUE, 3, 1.3f, 4.5f}, {N_BEANIE, 1, 4.9f, -3.1f}};
+    for (int i = 0; i < 3; i++) {
+        const float k = near_eye(d[i].x, d[i].z), to_eye = facing(d[i].x, d[i].z, N.eye[0], N.eye[2]);
+        const float yaw = i == 2 ? PI + 0.5f * sinf(N.b * PI / 16) : 0.6f * sinf(N.b * PI / 8 + i * 2) + (i ? 2.2f : 3.4f);
+        float       turn = to_eye - yaw;
+        turn -= 2 * PI * floorf((turn + PI) / (2 * PI));
+        move_dance(&p, d[i].who, d[i].style, N.b);
+        move_cheer(&q, d[i].who, N.b);  // hello!
+        pose_mix(&p, &p, &q, k);
+        pose_pack(&p, 0);
+        pose_hat(&p, 1);
+        if (CREW_HAS_MATE(d[i].who)) pose_mate(&p, d[i].who, 1, 0);
+        put(d[i].who, d[i].x, 0, d[i].z, yaw + turn * k, &p);
+    }
+}
+
 // The card: the door is open, somebody waves you in
 static void who_card(float t) {
     pose_t p;
@@ -809,6 +852,8 @@ static const shot_t shots[] = {
     // ---- the card
     {T_CARD, who_card, KEYS(K(0, 4.85f, 1.45f, -3.85f, 2.0f, 1.70f, -1.5f, 0.88f), K(1, 4.55f, 1.45f, -3.35f, 1.95f, 1.70f, -1.4f, 0.86f)), L_CARD, STEADY},
 };
+// The hidden one: the camera is in your hands
+static const shot_t flying = {0, who_fly, KEYS(K(0, 0, 0, 0, 0, 0, 1, 0.85f), K(1, 0, 0, 0, 0, 0, 1, 0.85f)), L_PARTY, SMALL};
 // After the film, on the badge: the sky is the keyboard's
 static const shot_t encore = {0, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.2f, 2.4f, 5.8f, 0, 0.86f)), L_FIRE, SMALL};
 #define SHOTS ((int)(sizeof(shots) / sizeof(shots[0])))
@@ -903,6 +948,14 @@ static struct {
     uint32_t start, last;  // ms
     burst_t  own[OWN_MAX];
 } play;
+static struct {
+    int      on, rockets;
+    uint32_t start, last;        // ms
+    float    pos[3], yaw, pitch;  // the eye
+    float    v[5];               // how fast it goes: it glides
+    float    mix;                // 0 to 1: from the light of the room before to this one's
+    int      light, before;
+} fly;
 #define STARS 90
 static float star[STARS][4];  // a direction, and how fast
 static float life_of(int kind) {
@@ -1094,7 +1147,7 @@ static void fireworks(float t) {
         }
     }
     // the smoke they leave, lit by the next ones
-    const float smoke = play.on ? 0.6f : smooth(T_MIDNIGHT + 2, T_MIDNIGHT + 8, t) * (1 - 0.8f * smooth(T_CARD, T_END, t));
+    const float smoke = play.on || fly.on ? 0.6f : smooth(T_MIDNIGHT + 2, T_MIDNIGHT + 8, t) * (1 - 0.8f * smooth(T_CARD, T_END, t));
     for (int i = 0; i < 5 && smoke > 0; i++) {
         const float k = smoke * (0.07f + 0.10f * N.flash), drift = fmodf(t * 0.35f + i * 5.3f, 26) - 13;
         part(2 + drift, 12.5f + 2.5f * sinf(i * 2.1f + t * 0.1f), 16, 4.2f, rgbf(0.55f, 0.52f, 0.60f), k * (1 - fabsf(drift) / 13));
@@ -1184,7 +1237,7 @@ static int all_sparks(void) {
         }
     }
     // the fireworks last: there can be more of them than the stage shows
-    if (N.outside) snow(play.on ? 170 + N.ft : t);
+    if (N.outside) snow(play.on || fly.on ? 170 + N.ft : t);
     stars_from = np;
     if (N.outside && t > T_MIDNIGHT - 1.4f) fireworks(N.ft);
     return np;
@@ -1285,7 +1338,9 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     meter_lap(M_NONE);
     float t = t_ms / 1000.0f, ft = t;
     burst = play.on ? play.own : film_burst, nburst = play.on ? play.n : film_bursts;
-    if (play.on) ft = (t_ms - play.start) / 1000.0f, t = B(66) + fmodf(ft, 8 * BAR);  // eight bars of the crowd, again and again
+    if (fly.on) burst = play.own, nburst = play.n;
+    if (fly.on) ft = (t_ms - fly.start) / 1000.0f, t = B(66) + fmodf(ft, 8 * BAR);
+    else if (play.on) ft = (t_ms - play.start) / 1000.0f, t = B(66) + fmodf(ft, 8 * BAR);  // eight bars of the crowd, again and again
     state(t, ft);
     if (t < T_DROP) newcomer_place(t);
     float         pos[3], at[3], focal;
@@ -1295,10 +1350,16 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         memcpy(pos, encore.key->pos, 12), memcpy(at, encore.key->at, 12), focal = encore.key->focal;
         pos[0] += 1.2f * sinf(ft * 0.15f), pos[1] += 0.15f * sinf(ft * 0.23f);
     }
+    if (fly.on) {
+        shot = &flying;
+        const float c = cosf(fly.pitch);
+        memcpy(pos, fly.pos, 12), focal = 0.95f;
+        at[0] = pos[0] + sinf(fly.yaw) * c, at[1] = pos[1] + sinf(fly.pitch), at[2] = pos[2] + cosf(fly.yaw) * c;
+    }
     // a blow on the great moments: the picture jumps at you
     static const float blow[3] = {T_DROP, T_MIDNIGHT, T_DROP2};
     for (int i = 0; i < 3; i++)
-        if (t >= blow[i] && t < blow[i] + 1) focal *= 1 + 0.16f * expf(-(t - blow[i]) * 7);
+        if (!fly.on && t >= blow[i] && t < blow[i] + 1) focal *= 1 + 0.16f * expf(-(t - blow[i]) * 7);
 #ifndef ESP_PLATFORM
     const char* look = getenv("STORY_LOOK");  // x,y,z,x,y,z[,focal]: a camera by hand
     if (look) sscanf(look, "%f,%f,%f,%f,%f,%f,%f", &pos[0], &pos[1], &pos[2], &at[0], &at[1], &at[2], &focal);
@@ -1309,7 +1370,17 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     const float dx = at[0] - pos[0], dy = at[1] - pos[1], dz = at[2] - pos[2], level = sqrtf(dx * dx + dz * dz) + 1e-3f;
     N.ahead[0] = dx / level, N.ahead[1] = dz / level;
     N.flash = fire_light(ft);
-    light_t L = lights[shot->light];
+    int     lit = shot->light;
+    light_t L;
+    if (fly.on) {  // each room its own; from one to the other softly
+        const int z = set_zones(pos);
+        lit = z & SET_STREET ? L_FIRE : z & SET_HALL ? L_HALL : z & SET_BAR_ROOM ? L_PARTY : L_DESKS;
+        if (lit != fly.light) fly.before = fly.light, fly.light = lit, fly.mix = 0;
+        const light_t *a = &lights[fly.before], *b = &lights[lit];
+        const float    k = smooth(0, 1, fly.mix);
+        L    = *b;
+        L.ka = mixf(a->ka, b->ka, k), L.kb = mixf(a->kb, b->kb, k), L.beat = mixf(a->beat, b->beat, k), L.ambient = mixf(a->ambient, b->ambient, k), L.sun = mixf(a->sun, b->sun, k);
+    } else L = lights[lit];
     if (shot->who == who_come_in) {  // the party's light comes up as N_NEW steps into the room, on the chorus
         const light_t* P = &lights[L_PARTY];
         const float    k = smooth(T_SPACE - 0.10f, T_SPACE + 0.15f, t);
@@ -1342,19 +1413,19 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     }
     meter_lap(M_CREW);
     // the LEDs go round on the beat, in the loud parts on every one
-    const int loud = (t >= T_DROP && t < T_WEEK) || (t >= T_BAR && t < T_COUNT);
+    const int loud = fly.on || (t >= T_DROP && t < T_WEEK) || (t >= T_BAR && t < T_COUNT);
     set_bar_hue((int)floorf(loud ? N.b : N.b / 4));
 
     stage_set_t set = {.shadow_from = {L.from[0], L.from[1], L.from[2]}, .shadow = 0.75f, .t = t};
     set_show(&set, pos, N.what);
-    set_screens(t, pos, N.what);
-    const int   fire = shot->light == L_FIRE || shot->light == L_AFTER || shot->light == L_CARD;
+    set_screens(fly.on ? ft : t, pos, N.what);
+    const int   fire = lit == L_FIRE || lit == L_AFTER || lit == L_CARD;
     const float num = t >= T_COUNT && t < T_MIDNIGHT ? expf(-fmodf(t - T_COUNT, T_COUNT_STEP) * 5) : N.kick;
-    const float kb  = L.kb + L.beat * num + (shot->light == L_NIGHT ? 0.10f * N.door : 0);
+    const float kb  = L.kb + L.beat * num + (lit == L_NIGHT ? 0.10f * N.door : 0);
     for (int k = 0; k < 3; k++) {
         set.ka[k]  = N.fade * L.ka;
         set.kb[k]  = N.fade * minf(kb + (fire ? 1.1f * burst_rgb[k] : 0), 1.25f);
-        set.sky[k] = N.fade * (shot->light == L_FIRE ? 0.72f + 0.9f * minf(burst_rgb[k], 1) : 1);  // a darker sky: more colour in the stars; it lights up with them
+        set.sky[k] = N.fade * (lit == L_FIRE ? 0.72f + 0.9f * minf(burst_rgb[k], 1) : 1);  // a darker sky: more colour in the stars; it lights up with them
     }
     stage_glow_t glow = {{0}, {0, 0}, BLOOM, BLOOM, bloom_px};
     if (fire && N.flash > 0.12f && burst_best >= 0) {
@@ -1399,7 +1470,7 @@ typedef struct {
 } word_t;
 enum {
     W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
-    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
+    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
 };
 static word_t      word[W_ALL];
 static ov_image_t *logo, *title, *shade;
@@ -1477,7 +1548,7 @@ static void make_words(void) {
     make(W_TOK, &font_big_hi, "TOK", 8);
     make_shade();
     if (days_left[0]) make(W_DAYS, &font_big, days_left, 0);
-    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6);
+    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space, C - mouse, gamepad. F: land", 6);
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
     for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
     for (int i = 0; i < W_CARD_END - W_CARD; i++) make(W_CARD + i, card[i].font, card[i].s, i == 0 ? 6 : 0);
@@ -1503,6 +1574,10 @@ static float shown(float t, float from, float to, float soft) {  // in, stay, ou
 void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     const float    t     = t_ms / 1000.0f;
     const uint32_t cream = 0xFFF4DC, yellow = 0xFFCF3F;
+    if (fly.on) {
+        show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
+        return;
+    }
     if (play.on) {
         show(f, W_HINT2, -1, 426, shown((t_ms - play.start) / 1000.0f, 0.2f, 5, 0.4f), cream);
         return;
@@ -1591,13 +1666,73 @@ int story_load(int what, uint8_t* b, size_t size) {
 int story_playing(void) {
     return play.on;
 }
+// A rocket of one's own, `now` seconds on the encore's or the flight's clock
+static void rocket(float now, int key);
+// Where one can fly: boxes that overlap, well inside the walls: the near plane's corners are 0.4 m from the eye. x, y, z from and to
+#define AIR  0.43f
+#define SIDE 0.30f  // in a doorway, which one goes through looking ahead
+static const float air[][6] = {
+    {-7.4f, 14.8f, 0.45f, 5.5f, -8.2f, -AIR},                                                                 // the street
+    {P_DOOR_X0 + SIDE, P_DOOR_X1 - SIDE, 0.4f, P_DOOR_H - 0.28f, -0.8f, P_HALL_Z0 + 0.9f},                         // the green door
+    {P_HALL_X0 + 0.62f, P_HALL_X1 - AIR, 0.4f, P_CEILING - 0.3f, P_HALL_Z0 + 0.3f, P_HALL_Z1 - AIR},              // the hall, but for the open leaf
+    {P_HALL_DOOR_X0 + SIDE, P_HALL_DOOR_X1 - SIDE, 0.4f, P_HALL_DOOR_H - 0.28f, P_HALL_Z1 - 0.8f, P_ROOM_Z0 + 0.8f},
+    {P_ROOM_X0 + AIR, P_ROOM_X1 - AIR, 0.35f, P_CEILING - 0.35f, P_ROOM_Z0 + AIR, P_BAR_EDGE0 - AIR},            // before the bar
+    {P_ROOM_X0 + AIR, P_ROOM_X1 - AIR, P_BAR_H + 0.3f, P_CEILING - 0.35f, P_BAR_EDGE0 - 0.5f, P_ROOM_Z1 - AIR},  // over it, and behind
+    {P_ROOM_WEST_X0 + AIR, P_ROOM_WEST_X1 - AIR, 0.35f, P_CEILING - 0.35f, P_ROOM_WEST_Z0 + AIR, P_ROOM_Z0 + 0.8f},
+    {P_DESK_ROOM_X1 - 0.8f, P_ROOM_X0 + 0.8f, 0.4f, P_DESK_DOOR_H - 0.28f, P_DESK_DOOR_Z0 + SIDE, P_DESK_DOOR_Z1 - SIDE},
+    {P_DESK_ROOM_X0 + AIR, P_DESK_ROOM_X1 - AIR, 0.95f, P_CEILING - 0.35f, P_DESK_ROOM_Z0 + AIR, P_DESK_ROOM_Z1 - AIR},
+};
+static int in_air(const float p[3]) {
+    static const float arcade[2] = {P_ARCADE};
+    if (p[1] < 2.2f && fabsf(p[0] - arcade[0]) < 0.75f && fabsf(p[2] - arcade[1]) < 0.75f) return 0;
+    for (int i = 0; i < (int)(sizeof(air) / sizeof(air[0])); i++) {
+        const float* a = air[i];
+        if (p[0] >= a[0] && p[0] <= a[1] && p[1] >= a[2] && p[1] <= a[3] && p[2] >= a[4] && p[2] <= a[5]) return 1;
+    }
+    return 0;
+}
+int story_flying(void) {
+    return fly.on;
+}
+void story_fly(int on, uint32_t t_ms) {
+    if (on == fly.on) return;
+    memset(&fly, 0, sizeof(fly));
+    play.on = play.n = 0;
+    if (!on) return;
+    fly.on = 1, fly.start = fly.last = t_ms, fly.mix = 1, fly.light = fly.before = L_FIRE;
+    fly.pos[0] = DOOR_X, fly.pos[1] = 1.6f, fly.pos[2] = -6.0f;  // before the open door: the bar shines at its end
+}
+void story_fly_look(float yaw, float pitch) {
+    fly.yaw += yaw, fly.pitch = clampf(fly.pitch + pitch, -1.1f, 1.1f);
+}
+void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float turn, float look) {
+    float       dt = (t_ms - fly.last) / 1000.0f;
+    const float now = (t_ms - fly.start) / 1000.0f, want[5] = {ahead * 2.6f, right * 2.0f, up * 1.6f, turn * 1.7f, look * 1.1f};
+    fly.last = t_ms;
+    if (dt > 0.1f) dt = 0.1f;
+    for (int i = 0; i < 5; i++) fly.v[i] += (want[i] - fly.v[i]) * (1 - expf(-dt * 7));
+    fly.yaw += fly.v[3] * dt;
+    fly.pitch = clampf(fly.pitch + fly.v[4] * dt, -1.1f, 1.1f);
+    fly.mix   = minf(1, fly.mix + dt * 2.5f);
+    const float s = sinf(fly.yaw), c = cosf(fly.yaw), go[3] = {(s * fly.v[0] + c * fly.v[1]) * dt, fly.v[2] * dt, (c * fly.v[0] - s * fly.v[1]) * dt};
+    for (int i = 0; i < 3; i++) {  // each way on its own: along a wall, not stuck to it
+        const float was = fly.pos[i];
+        fly.pos[i] += go[i];
+        if (!in_air(fly.pos)) fly.pos[i] = was;
+    }
+    while (now > fly.rockets * 0.85f) rocket(now, "qpwoeirutyalskdj z"[(fly.rockets * 7) % 18]), fly.rockets++;
+}
+
 int story_key(uint32_t t_ms, int key) {
     if (!play.on) {
         if (t_ms < (uint32_t)(T_CARD * 1000)) return 0;
         play.on = 1, play.n = 0, play.start = t_ms;
     }
     play.last = t_ms;
-    const float now = (t_ms - play.start) / 1000.0f;
+    rocket((t_ms - play.start) / 1000.0f, key);
+    return 1;
+}
+static void rocket(float now, int key) {
     // who is burnt out makes room; then the oldest
     int n = 0;
     for (int i = 0; i < play.n; i++)
@@ -1615,7 +1750,6 @@ int story_key(uint32_t t_ms, int key) {
     burst = play.own, nburst = play.n;
     add_burst(now + 0.75f, 2.4f + (low == ' ' ? 0 : (col - 4.5f) * 3.0f), low == ' ' ? 20.0f : 20.5f - row * 1.4f, 15, low == ' ' ? 17.0f : 10.5f, kind, c, (c + 2) % C_COLOURS, low == ' ' ? 1.0f : 0.6f);
     play.n = nburst;
-    return 1;
 }
 
 static void led(uint8_t to[3], float r, float g, float b) {
@@ -1629,10 +1763,11 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     const float t = t_ms / 1000.0f, dark = N.fade;
     for (int i = 0; i < 6; i++) {
         uint8_t* o = rgb[i];
-        if (play.on || (t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
+        if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
             const float own = 0.55f + 0.45f * sinf(N.ft * 9 + i * 2.1f), k = minf(1, N.flash * 1.3f) * own;
             led(o, 0.01f + k * burst_rgb[0], 0.01f + k * burst_rgb[1], 0.03f + k * burst_rgb[2]);
-        } else if (t < T_TITLE) led(o, 0, 0, 0.05f * dark);
+        } else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
+        else if (t < T_TITLE) led(o, 0, 0, 0.05f * dark);
         else if (t < B(2.5f)) led_hue(o, i / 6.0f, 0.35f);
         else if (t >= T_COUNT) {  // ten to one: as many as are left, from six on
             const float u = (t - T_COUNT) / T_COUNT_STEP;

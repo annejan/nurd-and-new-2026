@@ -204,7 +204,7 @@ static void bench(float from, float to, float step) {
 }
 
 int main(int argc, char** argv) {
-    const char* keys = NULL;
+    const char *keys = NULL, *flight = NULL;
     const char *shot = NULL, *dir = NULL;
     float       at = 0, from = 0, to = 0, step = 1, fps = 0, bench_fps = 5;
     int         do_bench = 0, mute = 0, sizes = 0;
@@ -222,6 +222,7 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--mute") == 0) mute = 1;
         else if (strcmp(argv[i], "--bare") == 0) bare = 1;
         else if (strcmp(argv[i], "--badge") == 0) badge = 1;
+        else if (strcmp(argv[i], "--fly") == 0 && more) flight = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--keys") == 0 && more) keys = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--small") == 0) story_set_size(STORY_SMALL);
         else if (strcmp(argv[i], "--large") == 0) story_set_size(STORY_LARGE);
@@ -250,6 +251,13 @@ int main(int argc, char** argv) {
 
     if (shot != NULL) {
         press(keys, at);
+        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space, c, l and r turn, u and n look
+            uint32_t ms = 1000;
+            story_fly(1, ms);
+            for (const char* f = flight; *f; f++, story_render(fb, ms))
+                for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'c'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
+            at = ms / 1000.0f;
+        }
         picture(at);
         printf("%u triangles, %u pixels drawn, %d words and pictures over it\n", (unsigned)stage_triangles(), (unsigned)stage_pixels(), ov.count);
         return write_ppm(shot);
@@ -316,13 +324,23 @@ int main(int argc, char** argv) {
             if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
                 SDL_Quit();
                 return 0;
-            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge) {
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_f && !e.key.repeat) {
+                story_fly(!story_flying(), SDL_GetTicks());
+                SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
+            } else if (e.type == SDL_MOUSEMOTION && story_flying()) {
+                story_fly_look(e.motion.xrel * 0.0022f, e.motion.yrel * -0.0022f);
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge && !story_flying()) {
                 if (!encore && story_key((uint32_t)(now_s * 1000), e.key.keysym.sym)) encore = now_s - SDL_GetTicks() / 1000.0f;
                 else if (encore) story_key((uint32_t)(now_s * 1000), e.key.keysym.sym);
             }
         const float t = now_s = encore ? encore + SDL_GetTicks() / 1000.0f : music ? music_ms() / 1000.0f : (SDL_GetTicks() - start) / 1000.0f + from;
-        if (t >= to && !encore) break;
-        picture(t);
+        if (t >= to && !encore && !story_flying()) break;
+        if (story_flying()) {
+            const Uint8* k = SDL_GetKeyboardState(NULL);
+#define AXIS(a, b) ((float)k[SDL_SCANCODE_##a] - (float)k[SDL_SCANCODE_##b])
+            story_fly_move(SDL_GetTicks(), AXIS(W, S) + AXIS(UP, DOWN), AXIS(D, A), AXIS(SPACE, C), AXIS(RIGHT, LEFT), AXIS(E, Q));
+            picture(SDL_GetTicks() / 1000.0f);
+        } else picture(t);
         SDL_UpdateTexture(tex, NULL, panel, OV_W * 2);
         SDL_RenderCopy(ren, tex, NULL, NULL);
         SDL_RenderPresent(ren);

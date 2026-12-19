@@ -212,6 +212,11 @@ in a copy.
   `move_cat_*`), the six LEDs (`story_leds`), and the encore after the card,
   where each key is a rocket (`story_key`). At most 16 pictures over the
   scene: the card with its badge extras uses all 16.
+- The hidden flight (2.2.0): F at any time, `story_fly()`. The eye stays in
+  `air[]`, boxes that overlap (`src/story.c`); `who_fly()` puts the party in
+  every room at once. USB starts with the first flight only (`fly_step()`,
+  `main/main.c`): a mouse turns, its buttons go ahead and back; a gamepad's
+  sticks fly, its triggers climb and sink, Start lands.
 - PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
   (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,

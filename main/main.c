@@ -27,6 +27,7 @@
 #include "bsp/power.h"
 #include "bsp/rtc.h"
 #include "bsp/storage.h"
+#include "badge_hid_host.h"
 #include "demo.h"
 #include "meter.h"
 #include "music.h"
@@ -382,6 +383,59 @@ static int launcher_volume(void) {
     return v;
 }
 
+// ---- The hidden flight: F, then WASD and the arrows, a USB mouse, a USB gamepad
+enum { GO_W = 1, GO_S = 2, GO_A = 4, GO_D = 8, GO_UP = 16, GO_DOWN = 32, GO_LEFT = 64, GO_RIGHT = 128, GO_SPACE = 256, GO_C = 512, GO_E = 1024, GO_Q = 2048 };
+static unsigned go;  // the keys that are down
+static void     fly_key(unsigned code) {
+    static const struct {
+        uint16_t code, bit;
+    } keys[] = {{BSP_INPUT_SCANCODE_W, GO_W}, {BSP_INPUT_SCANCODE_S, GO_S}, {BSP_INPUT_SCANCODE_A, GO_A}, {BSP_INPUT_SCANCODE_D, GO_D},
+                {BSP_INPUT_SCANCODE_ESCAPED_GREY_UP, GO_UP}, {BSP_INPUT_SCANCODE_ESCAPED_GREY_DOWN, GO_DOWN}, {BSP_INPUT_SCANCODE_ESCAPED_GREY_LEFT, GO_LEFT},
+                {BSP_INPUT_SCANCODE_ESCAPED_GREY_RIGHT, GO_RIGHT}, {BSP_INPUT_SCANCODE_SPACE, GO_SPACE}, {BSP_INPUT_SCANCODE_C, GO_C}, {BSP_INPUT_SCANCODE_E, GO_E}, {BSP_INPUT_SCANCODE_Q, GO_Q}};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+        if ((code & ~BSP_INPUT_SCANCODE_RELEASE_MODIFIER) == keys[i].code) go = code & BSP_INPUT_SCANCODE_RELEASE_MODIFIER ? go & ~keys[i].bit : go | keys[i].bit;
+}
+static float axis(unsigned more, unsigned less) {
+    return (float)((go & more) != 0) - (float)((go & less) != 0);
+}
+static float stick(uint8_t v) {  // 128 is the middle; the first bit does nothing
+    const float f = (v - 127.5f) / 127.5f, a = f < 0 ? -f : f;
+    return a < 0.18f ? 0 : (a - 0.18f) / 0.82f * (f < 0 ? -1 : 1);
+}
+// One picture's way. True: somebody steers. *land: the gamepad wants to go down
+static bool fly_step(uint32_t ms, bool* land) {
+    static bool usb, mouse;
+    static int  mx, my;
+    if (!usb) {  // USB starts with the first flight: the film does not need it
+        usb = true;
+        QueueHandle_t queue = NULL;
+        bsp_input_get_queue(&queue);
+        if (bsp_power_set_usb_host_boost_enabled(true) != ESP_OK || badge_hid_init(queue) != ESP_OK) ESP_LOGW(TAG, "No USB mouse or gamepad");
+        ESP_LOGI(TAG, "Flying: internal %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    }
+    static badge_hid_state_t st;
+    badge_hid_take_state(&st, true, true);
+    float ahead = axis(GO_W | GO_UP, GO_S | GO_DOWN), right = axis(GO_D, GO_A), up = axis(GO_SPACE, GO_C), turn = axis(GO_RIGHT, GO_LEFT), look = axis(GO_E, GO_Q);
+    bool  used = go != 0;
+    if (st.mouse_seen) {
+        if (mouse && (st.mouse_x != mx || st.mouse_y != my)) story_fly_look((st.mouse_x - mx) * 0.0022f, (st.mouse_y - my) * -0.0022f), used = true;
+        mouse = true, mx = st.mouse_x, my = st.mouse_y;
+        ahead += (float)st.mouse.buttons.button1 - (float)st.mouse.buttons.button2;
+    }
+    if (st.gamepad_seen && st.gamepad.valid) {
+        const gamepad_report_t* g = &st.gamepad;
+        const float lx = stick(g->lx), ly = stick(g->ly), rx = stick(g->rx), ry = stick(g->ry);
+        const float climb = (g->rt > 30 ? g->rt / 255.0f : (float)(g->buttons.r1 || g->buttons.r2)) - (g->lt > 30 ? g->lt / 255.0f : (float)(g->buttons.l1 || g->buttons.l2));
+        ahead -= ly, right += lx, turn += rx, look -= ry, up += climb;
+        ahead += (float)g->dpad_up - (float)g->dpad_down, turn += (float)g->dpad_right - (float)g->dpad_left;
+        used |= lx != 0 || ly != 0 || rx != 0 || ry != 0 || climb != 0 || g->buttons.val != 0;
+        *land = g->buttons.start;
+    }
+#define ONE(v) ((v) < -1 ? -1 : (v) > 1 ? 1 : (v))
+    story_fly_move(ms, ONE(ahead), ONE(right), ONE(up), ONE(turn), ONE(look));
+    return used;
+}
+
 // For a moment after a volume key: how loud it is, at the top of the picture
 static void show_volume(uint16_t* pic, int percent) {
     int  w, h;
@@ -620,7 +674,7 @@ void app_main(void) {
     phase_t       phase;
     const int64_t start_us = esp_timer_get_time();
     uint32_t      now_ms = 0, encore_ms = 0, key_ms = 0;  // the encore runs on its own clock, from encore_ms on
-    int64_t       encore_us = 0, volume_us = 0;
+    int64_t       encore_us = 0, volume_us = 0, steered_us = 0;
     phase_begin(&phase);
     unsigned frame = 0;
 
@@ -647,7 +701,16 @@ void app_main(void) {
                 phase_end(&phase);
                 leave();
             }
-            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && story_key(now_ms, event.args_keyboard.ascii)) {
+            if (event.type == INPUT_EVENT_TYPE_SCANCODE) {
+                const unsigned code = event.args_scancode.scancode;
+                if (code == BSP_INPUT_SCANCODE_F && now_ms > 0) {
+                    story_fly(!story_flying(), (uint32_t)(esp_timer_get_time() / 1000));
+                    go = 0, encore_us = 0, steered_us = esp_timer_get_time();
+                    ESP_LOGI(TAG, "%s", story_flying() ? "Takes off" : "Lands");
+                } else fly_key(code);
+            }
+            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
+                story_key(now_ms, event.args_keyboard.ascii)) {
                 if (encore_us == 0) {
                     encore_us = esp_timer_get_time(), encore_ms = now_ms;
                     ESP_LOGI(TAG, "Encore at %lu ms", (unsigned long)now_ms);
@@ -675,10 +738,17 @@ void app_main(void) {
             continue;
         }
         const int64_t  t0   = esp_timer_get_time();
-        const uint32_t t_ms = now_ms = encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
+        if (story_flying()) {
+            bool land = false;
+            if (fly_step((uint32_t)(t0 / 1000), &land)) steered_us = t0;
+            if (land) story_fly(0, 0);
+            else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // five minutes and nobody steers
+        }
+        const uint32_t t_ms = now_ms = story_flying() ? (uint32_t)(t0 / 1000) : encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
         // the story ends in black by itself; leave before the music would start over
         const uint32_t music = audio_on ? music_length_ms() : 0, total = music > 0 && music < story_length_ms() ? music : story_length_ms();
-        if (encore_us ? t_ms - key_ms > 60000 : t_ms + 40 >= total) {  // the encore: a minute without a key
+        if (story_flying()) {
+        } else if (encore_us ? t_ms - key_ms > 60000 : t_ms + 40 >= total) {  // the encore: a minute without a key
             ESP_LOGI(TAG, "The story ended after %lu ms", (unsigned long)t_ms);
             phase_end(&phase);
             leave();

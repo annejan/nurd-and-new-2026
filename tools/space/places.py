@@ -192,6 +192,7 @@ def header():
     o.append("static const float p_sofa[4] = {%.3ff, %.3ff, %.3ff, %.4ff};  // x, y, z, yaw" % (SOFA_SEAT[0], SOFA_SEAT[2], SOFA_SEAT[1], SOFA_SEAT[3]))
     o.append("static const float p_floor_bed[4] = {%.3ff, %.3ff, %.3ff, %.4ff};" % (FLOOR_BED[0], FLOOR_BED[2], FLOOR_BED[1], FLOOR_BED[3]))
     o.append("static const float p_bartender[3] = {%.3ff, %.3ff, %.4ff};  // x, z, yaw" % BARTENDER)
+    o.append("#define P_HALL_DOOR_X0 %.3ff\n#define P_HALL_DOOR_X1 %.3ff\n#define P_HALL_DOOR_H %.3ff" % HALL_OPENING)
     o.append("#define P_SILL %.3ff" % WINDOW_Z[0])
     o.append("#define P_GLASS_Z %.3ff" % GLASS_Y)
     o.append("static const float p_panes[%d][4] = {%s};  // x0, x1, y0, y1" % (len(panes()), ", ".join("{%.3ff, %.3ff, %.3ff, %.3ff}" % q for q in panes())))

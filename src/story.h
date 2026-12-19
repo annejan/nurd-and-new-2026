@@ -39,6 +39,14 @@ void story_set_now(int64_t unix_s, int hints);
 // up a rocket. It goes on past story_length_ms(). 1: the key was used
 int  story_key(uint32_t t_ms, int key);
 int  story_playing(void);
+// Hidden: out of the film, and fly through the place by hand. The party goes
+// on in every room, rockets go up over the street. on 0: back to the film
+void story_fly(int on, uint32_t t_ms);
+int  story_flying(void);
+// Once a picture while flying: how the stick stands, each -1 to 1: ahead, to
+// the right, up, turn right, look up
+void story_fly_look(float yaw, float pitch);  // at once, radians: a mouse
+void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float turn, float look);
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
