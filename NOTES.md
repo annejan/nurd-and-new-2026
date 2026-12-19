@@ -262,6 +262,12 @@ music sessions use; see `~/Projects/music/code/renders/ace/ponycamp_story/run.sh
   desktop's 0.41 ms is 70 times less, not 42. The host's camera gave
   black pictures. The release build runs on the badge too, started by the
   human from the launcher.
+- Version 0.2.0, with the mirroring windows, the same evening: the probe
+  30.67 ms (worst 43.80), the whole film 30.8 fps on the panel, 0 underruns,
+  0 PPA failures. The panes cost about 1.2 ms a picture on each core (the
+  meter's "after"), the mirrored actors about 1 ms, the lights in the panes
+  the rest. A mirrored actor is drawn by the same loops into a small second
+  picture that is open only where a pane shows (`draw_glass`, `src/stage.c`).
 - AppFS: 32 pages of 64K free (the broker, earlier that day). The badge server
   has `fs_mkdir` from 0.8.8.
 
