@@ -76,6 +76,8 @@ INLINE float maxf(float a, float b) {
 #define CARDS_ITEM 24
 #define FLAME_ITEM -1
 #define SPARKS_ITEM -2
+#define PANES_ITEM  9999
+#define MIRROR_ITEM 10000  // and the actor's number
 #define MAX_TEX   8  // the last: the actors'
 #define ACTOR_TEX (MAX_TEX - 1)
 #define NEAR_Z    0.25f
@@ -100,7 +102,7 @@ typedef struct {
     float   u, v;    // texels
 } sv_t;
 
-enum { K_BAKED, K_GROUND, K_CUTOUT, K_TUFT, K_WATER, K_SKY, K_ACTOR, K_SMALL };  // K_SMALL: of an actor, with one light
+enum { K_BAKED, K_GROUND, K_CUTOUT, K_TUFT, K_WATER, K_SKY, K_ACTOR, K_SMALL, K_GLASS };  // K_SMALL: of an actor, with one light
 #define F_QUAD  1  // four corners
 #define F_PERSP 2  // planes of u/z and v/z
 
@@ -152,7 +154,10 @@ typedef struct {
     uint8_t         shift, first, levels;
 } tex_t;
 
-#define CLASSES 3  // what stands; what lies behind that; the sky
+#define CLASSES 5  // what stands; what lies behind that; the sky; the panes; who is mirrored in them
+#define PANES   3
+#define MIRRORED 4
+#define NO_GLASS 0x7F7F7F7F  // in gdepth, where no pane is seen: nearer than all
 typedef struct {
     int       ntris, nrefs, nshades;
     uint16_t  count[TILES * CLASSES], start[TILES * CLASSES + 1];
@@ -162,6 +167,8 @@ typedef struct {
     uint16_t* colour;
     int32_t*  depth;
     uint8_t*  mask;
+    int32_t*  gdepth;   // the panes in this tile, and what they mirror
+    uint16_t* gcolour;
     shade_t*  shades;
     uint32_t  pixels, triangles, us;
     int       water;  // in this tile
@@ -177,6 +184,7 @@ static struct {
     dots_t*  dots[4];  // TILE_W + 4 of each row of the pattern, from x & 3 on
     uint16_t* fb;
     const stage_frame_t* f;
+    const stage_glass_t* glass;  // of this picture, or NULL
     float    R[3][3];  // world to camera
     float    P[3][3];  // the same, x and y in sixteenths of a pixel at 1 m
     int      w, h;  // of this picture
@@ -250,6 +258,7 @@ int stage_init(void) {
         k->mask   = fast_alloc(TILE_W * TILE_H);
         if (!k->colour || !k->depth || !k->mask) return -1;
     }
+    for (int c = 0; c < CORES; c++) S.core[c].gdepth = fast_alloc(TILE_W * TILE_H * 4), S.core[c].gcolour = fast_alloc(TILE_W * TILE_H * 2);
     for (int y = 0; y < 4; y++)
         if ((S.dots[y] = fast_alloc(sizeof(dots_t) * (TILE_W + 4))) == NULL) return -1;
     for (int c = 0; c < CORES; c++) {
@@ -351,7 +360,7 @@ INLINE int reach(int x0, int x1, int y0, int y1, int* tx0, int* tx1, int* ty0, i
 }
 
 typedef struct {
-    int      kind, tex, cull;
+    int      kind, tex, cull, cls;  // cls: a class of its own, or 0
     uint16_t ka, kb;
     float    rho;
 } how_t;
@@ -457,7 +466,7 @@ INLINE void setup(core_t* k, const sv_t* a, const sv_t* b, const sv_t* c, const 
     L     = L < tex->first ? tex->first : L >= tex->levels ? tex->levels - 1 : L;
 
     int kind = h->kind;
-    if (!actor && kind != K_WATER) {
+    if (!actor && kind != K_WATER && kind != K_GLASS) {
         // Straight lines are off by about a quarter of the way over the
         // triangle times how much nearer its near end is
         float lo = minf(a->iw, minf(b->iw, c->iw)), hi = maxf(a->iw, maxf(b->iw, c->iw));
@@ -502,7 +511,7 @@ INLINE void setup(core_t* k, const sv_t* a, const sv_t* b, const sv_t* c, const 
     }
     o->kind = (uint8_t)kind, o->tex = (uint8_t)h->tex, o->level = (uint8_t)L, o->flags = (uint8_t)flags;
 
-    const int cls = h->kind == K_SKY ? 2 : h->kind == K_GROUND || h->kind == K_CUTOUT || h->kind == K_TUFT || h->kind == K_WATER ? 1 : 0;
+    const int cls = h->cls ? h->cls : h->kind == K_SKY ? 2 : h->kind == K_GROUND || h->kind == K_CUTOUT || h->kind == K_TUFT || h->kind == K_WATER ? 1 : 0;
     k->range[k->ntris++] = (uint32_t)(tx0 | tx1 << 4 | ty0 << 8 | ty1 << 12 | cls << 16);
     k->nrefs += refs;
     for (int ty = ty0; ty <= ty1; ty++)
@@ -512,23 +521,24 @@ INLINE void setup(core_t* k, const sv_t* a, const sv_t* b, const sv_t* c, const 
 INLINE int in_front(const sv_t* a) {
     return a->iw != 0;
 }
-static HOT void setup_actor(core_t* k, const sv_t* vs, const stage_mesh_t* m) {
-    const how_t     how = {.kind = K_ACTOR, .tex = ACTOR_TEX, .cull = 1};
+// `way`: 1, or -1 in a mirror, where all turn the other way round
+static HOT void setup_actor(core_t* k, const sv_t* vs, const stage_mesh_t* m, int way) {
+    const how_t     how = {.kind = K_ACTOR, .tex = ACTOR_TEX, .cull = 1, .cls = way < 0 ? MIRRORED : 0};
     const uint16_t* ix  = m->quads;
     int64_t         area;
     for (int n = m->nq; n > 0; n--, ix += 4) {
         const sv_t *a = &vs[ix[0]], *b = &vs[ix[1]], *c = &vs[ix[2]], *d = &vs[ix[3]];
         if (!in_front(a) || !in_front(b) || !in_front(c) || !in_front(d)) continue;
         if (whole(a, b, c, d, &area)) {
-            if (area < 0) setup(k, a, b, c, d, area, &how, 1);
+            if (area * way < 0) setup(k, a, b, c, d, area, &how, 1);
         } else {
-            if ((area = cross(a, b, c)) < 0) setup(k, a, b, c, NULL, area, &how, 1);
-            if ((area = cross(a, c, d)) < 0) setup(k, a, c, d, NULL, area, &how, 1);
+            if ((area = cross(a, b, c)) * way < 0) setup(k, a, b, c, NULL, area, &how, 1);
+            if ((area = cross(a, c, d)) * way < 0) setup(k, a, c, d, NULL, area, &how, 1);
         }
     }
     for (int n = m->nt; n > 0; n--, ix += 3) {
         const sv_t *a = &vs[ix[0]], *b = &vs[ix[1]], *c = &vs[ix[2]];
-        if ((area = cross(a, b, c)) < 0 && in_front(a) && in_front(b) && in_front(c)) setup(k, a, b, c, NULL, area, &how, 1);
+        if ((area = cross(a, b, c)) * way < 0 && in_front(a) && in_front(b) && in_front(c)) setup(k, a, b, c, NULL, area, &how, 1);
     }
 }
 static HOT void setup_set(core_t* k, const sv_t* a, const sv_t* b, const sv_t* c, const sv_t* d, int64_t area, const how_t* h) {
@@ -703,14 +713,15 @@ static HOT void shadow_triangles(core_t* k, const sv_t* vs, const stage_mesh_t* 
     }
 }
 
-static void actor_item(core_t* k, const stage_actor_t* a) {
+// `glass`: not the actor but its picture behind a mirror that stands at this z
+static void actor_item(core_t* k, const stage_actor_t* a, const float* glass) {
     const stage_light_t* L  = &S.f->light;
     const float          s = sinf(a->yaw), c = cosf(a->yaw);
     const float          Y[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
-    const float          mid[3]  = {a->pos[0], a->pos[1] + a->centre, a->pos[2]};
+    const float          mid[3]  = {a->pos[0], a->pos[1] + a->centre, glass ? 2 * *glass - a->pos[2] : a->pos[2]};
     float                z;
     const int            seen = in_sight(mid, a->radius, &z);
-    const int            dark = S.f->set->shadow > 0.02f && a->shadow;
+    const int            dark = S.f->set->shadow > 0.02f && a->shadow && !glass;
     if (!seen && !dark) return;
 
     // The shadow's matrix: w = (Ly - y), and a point on the ground is
@@ -734,10 +745,6 @@ static void actor_item(core_t* k, const stage_actor_t* a) {
         for (int r = 0; r < 3; r++) W[r][3] += a->pos[r];
         bone_t* b = &bones[i];
         if (seen) {
-            for (int r = 0; r < 3; r++) {
-                for (int j = 0; j < 3; j++) b->m[r][j] = S.P[r][0] * W[0][j] + S.P[r][1] * W[1][j] + S.P[r][2] * W[2][j];
-                b->m[r][3] = S.P[r][0] * (W[0][3] - E[0]) + S.P[r][1] * (W[1][3] - E[1]) + S.P[r][2] * (W[2][3] - E[2]);
-            }
             // both lights in the bone's frame, in 1/256 of 1/16, for normals of 127
             const float d[3] = {L->fire_pos[0] - W[0][3], L->fire_pos[1] - W[1][3], L->fire_pos[2] - W[2][3]};
             const float dl   = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-3f;
@@ -748,6 +755,14 @@ static void actor_item(core_t* k, const stage_actor_t* a) {
                 b->fire[j] = (W[0][j] * d[0] + W[1][j] * d[1] + W[2][j] * d[2]) * (0.65f * f / (dl * 127));
             }
             b->f0 = 0.35f * f + 64;
+            if (glass) {  // the light is the real one's
+                for (int j = 0; j < 4; j++) W[2][j] = -W[2][j];
+                W[2][3] += 2 * *glass;
+            }
+            for (int r = 0; r < 3; r++) {
+                for (int j = 0; j < 3; j++) b->m[r][j] = S.P[r][0] * W[0][j] + S.P[r][1] * W[1][j] + S.P[r][2] * W[2][j];
+                b->m[r][3] = S.P[r][0] * (W[0][3] - E[0]) + S.P[r][1] * (W[1][3] - E[1]) + S.P[r][2] * (W[2][3] - E[2]);
+            }
         }
         if (dark) {
             for (int r = 0; r < 3; r++) {
@@ -770,10 +785,11 @@ static void actor_item(core_t* k, const stage_actor_t* a) {
     if (getenv("STAGE_LOD")) sscanf(getenv("STAGE_LOD"), "%f,%f,%f", &lod[0], &lod[1], &lod[2]);
 #endif
     const float         px = S.f->cam.focal * HALF_W / maxf(z, 0.3f);  // pixels to a metre
-    const stage_mesh_t* m  = &a->mesh[px > lod[0] ? 0 : px > lod[1] ? 1 : px > lod[2] ? 2 : 3];
+    const int           fine = px > lod[0] ? 0 : px > lod[1] ? 1 : px > lod[2] ? 2 : 3;
+    const stage_mesh_t* m    = &a->mesh[glass && fine < 3 ? fine + 1 : fine];
     actor_vertices(bones, m, k->verts, L->ambient * 4096.0f + 64);
     meter_lap(M_VERTS);
-    setup_actor(k, k->verts, m);
+    setup_actor(k, k->verts, m, glass ? -1 : 1);
     k->st.verts += m->nv;
     meter_lap(M_TRIS);
 }
@@ -832,9 +848,9 @@ static HOT void chunk_item(core_t* k, const stage_chunk_t* c) {
     const float*        at = c->mode == STAGE_SKY ? none : S.f->cam.pos;  // the sky comes along
     set_vertices(c->verts, c->nv, at, k->verts);
     meter_lap(M_SETVERTS);
-    static const uint8_t kinds[] = {[STAGE_OPAQUE] = K_BAKED, [STAGE_GROUND] = K_GROUND, [STAGE_CUTOUT] = K_CUTOUT, [STAGE_SKY] = K_SKY, [STAGE_WATER] = K_WATER};
+    static const uint8_t kinds[] = {[STAGE_OPAQUE] = K_BAKED, [STAGE_GROUND] = K_GROUND, [STAGE_CUTOUT] = K_CUTOUT, [STAGE_SKY] = K_SKY, [STAGE_WATER] = K_WATER, [STAGE_GLASS] = K_GLASS};
     const int   ka  = (int)(set->sky[0] * 16 + 0.5f);
-    const how_t how = {.kind = kinds[c->mode], .tex = (int)(c->tex - set->tex), .cull = !c->two_sided, .ka = (uint16_t)(ka > 16 ? 16 : ka),
+    const how_t how = {.kind = kinds[c->mode], .tex = (int)(c->tex - set->tex), .cull = !c->two_sided, .cls = c->mode == STAGE_GLASS ? PANES : 0, .ka = (uint16_t)(ka > 16 ? 16 : ka),
                        .rho = c->density / (S.f->cam.focal * HALF_W)};
     const uint16_t* ix = c->quads;
     for (int i = c->nq; i > 0; i--, ix += 4) {
@@ -900,19 +916,19 @@ static HOT void card_item(core_t* k, int first, int last) {
 }
 
 #define MAX_PARTS 512
+#define MAX_GLINTS 160
 static struct {
     int16_t  x, y, r;
-    uint8_t  cr, cg, cb;
+    uint8_t  cr, cg, cb, glass;  // glass: only in the panes
     uint16_t strength;
     int32_t  iw;
     float    fall;  // strength lost with each pixel of distance, squared
-} spark[MAX_PARTS];
+} spark[MAX_PARTS + MAX_GLINTS];
 static int nsparks;
 
-static void place_sparks(const render_particle_t* p, int n) {
-    const int most = S.w * 3 / 20;
-    nsparks = 0;
-    for (int i = 0; i < n && nsparks < MAX_PARTS; i++, p++) {
+static void place_sparks(const render_particle_t* p, int n, int glass) {
+    const int most = S.w * 3 / 20, full = nsparks + (glass ? MAX_GLINTS : MAX_PARTS);
+    for (int i = 0; i < n && nsparks < full; i++, p++) {
         float c[3];
         if (p->strength == 0) continue;
         to_camera(p->pos, c);
@@ -924,8 +940,9 @@ static void place_sparks(const render_particle_t* p, int n) {
         if (x + r < 0 || x - r >= S.w || y + r < 0 || y - r >= S.h) continue;
         spark[nsparks].x = (int16_t)x, spark[nsparks].y = (int16_t)y, spark[nsparks].r = (int16_t)r;
         spark[nsparks].cr = (uint8_t)(p->colour >> 11), spark[nsparks].cg = (uint8_t)((p->colour >> 5) & 63), spark[nsparks].cb = (uint8_t)(p->colour & 31);
-        spark[nsparks].strength = p->strength, spark[nsparks].iw = (int32_t)(DEPTH / c[2]);
-        spark[nsparks].fall = r == 1 ? 0 : p->strength * 256.0f / (r * r);
+        const int strength = p->strength & ~STAGE_LIT;
+        spark[nsparks].glass = (uint8_t)(!glass ? 0 : p->strength & STAGE_LIT ? 2 : 1), spark[nsparks].strength = (uint16_t)strength, spark[nsparks].iw = (int32_t)(DEPTH / c[2]);
+        spark[nsparks].fall = r == 1 ? 0 : strength * 256.0f / (r * r);
         nsparks++;
     }
 }
@@ -940,12 +957,17 @@ static void core_setup(core_t* k) {
             f->flame();
             meter_lap(M_FLAME);
         } else if (i == SPARKS_ITEM) {
-            place_sparks(f->parts, f->sparks());
+            place_sparks(f->parts, f->sparks(), 0);
+            if (S.glass && S.glass->nglints) place_sparks(S.glass->glints, S.glass->nglints(), 1);
             meter_lap(M_LIGHTS);
         } else if (i < f->nactors) {
-            actor_item(k, f->actors[i]);
+            actor_item(k, f->actors[i], NULL);
         } else if (i < f->nactors + f->set->nchunks) {
             chunk_item(k, &f->set->chunks[i - f->nactors]);
+        } else if (i == PANES_ITEM) {
+            chunk_item(k, &S.glass->panes);
+        } else if (i >= MIRROR_ITEM) {
+            actor_item(k, f->actors[i - MIRROR_ITEM], &S.glass->z);
         } else {
             const int g = (i - f->nactors - f->set->nchunks) * CARDS_ITEM;
             card_item(k, g, g + CARDS_ITEM < f->set->ncards ? g + CARDS_ITEM : f->set->ncards);
@@ -1156,7 +1178,13 @@ INLINE void fill(core_t* k, const tri_t* t, int tx0, int ty0, const int kind, co
         for (int y = first; n > 0; n--, y++, row++, zp += TILE_W, cp += TILE_W, mp += TILE_W, z += zy, u += uy, v += vy, ln += ny, lf += fy) {
             const int a = row->a, w = row->b - a;
             if (w <= 0) continue;
-            if (kind == K_WATER) {
+            if (kind == K_GLASS) {  // what is seen of a pane: a black mirror, far away
+                int32_t* to = k->gdepth + y * TILE_W;
+                uint16_t* bl = k->gcolour + y * TILE_W;
+                int32_t  zz = z + dz * a;
+                for (int i = a; i < a + w; i++, zz += dz)
+                    if (zz > zp[i]) to[i] = 0, bl[i] = 0;
+            } else if (kind == K_WATER) {
                 int32_t zz = z + dz * a;
                 for (int i = a; i < a + w; i++, zz += dz)
                     if (zz > zp[i]) zp[i] = zz, cp[i] = WATER_KEY, drawn++;
@@ -1214,6 +1242,37 @@ DRAW(draw_sky_p, K_SKY, 1)
 DRAW(draw_water, K_WATER, 0)
 DRAW(draw_actor, K_ACTOR, 0)
 DRAW(draw_small, K_SMALL, 0)
+DRAW(draw_pane, K_GLASS, 0)
+
+// The panes of this tile, who is mirrored in them, and that over the picture
+static HOT void draw_glass(core_t* k, int tile, int tx0, int ty0) {
+    memset(k->gdepth, NO_GLASS & 255, TILE_W * TILE_H * 4);
+    for (int c = 0; c < CORES; c++) {
+        const core_t* from = &S.core[c];
+        for (int i = from->start[tile * CLASSES + PANES]; i < from->start[tile * CLASSES + PANES + 1]; i++) draw_pane(k, &S.tris[from->refs[i]], tx0, ty0);
+    }
+    int32_t* const  depth  = k->depth;
+    uint16_t* const colour = k->colour;
+    int             any    = 0;
+    k->depth = k->gdepth, k->colour = k->gcolour;
+    for (int c = 0; c < CORES; c++) {
+        const core_t* from = &S.core[c];
+        for (int i = from->start[tile * CLASSES + MIRRORED]; i < from->start[tile * CLASSES + MIRRORED + 1]; i++, any = 1) {
+            const tri_t* t = &S.tris[from->refs[i]];
+            (t->kind == K_SMALL ? draw_small : draw_actor)(k, t, tx0, ty0);
+        }
+    }
+    k->depth = depth, k->colour = colour;
+    if (!any) return;
+    const uint32_t a = (uint32_t)(S.glass->strength * 32 + 0.5f), b = 32 - a;
+    for (int i = 0; i < TILE_W * TILE_H; i++) {
+        const int32_t z = k->gdepth[i];
+        if (z == 0 || z == NO_GLASS) continue;
+        const uint32_t p = (colour[i] | (uint32_t)colour[i] << 16) & NIGHT, q = (k->gcolour[i] | (uint32_t)k->gcolour[i] << 16) & NIGHT;
+        const uint32_t o = ((p * b + q * a) >> 5) & NIGHT;
+        colour[i]        = (uint16_t)(o | o >> 16);
+    }
+}
 
 // ------------------------------------------------------ the fire, the sparks
 
@@ -1248,9 +1307,10 @@ static HOT void draw_glow(core_t* k, const stage_glow_t* g, int tx0, int ty0, in
     }
 }
 
-static HOT void draw_sparks(core_t* k, int tx0, int ty0, int tw, int th) {
+static HOT void draw_sparks(core_t* k, int tx0, int ty0, int tw, int th, int panes) {
     for (int i = 0; i < nsparks; i++) {
-        const int sx = spark[i].x, sy = spark[i].y, r = spark[i].r;
+        const int sx = spark[i].x, sy = spark[i].y, r = spark[i].r, glass = spark[i].glass;
+        if (glass && !panes) continue;
         if (sx + r < tx0 || sx - r >= tx0 + tw || sy + r < ty0 || sy - r >= ty0 + th) continue;
         const int      ya = sy - r > ty0 ? sy - r : ty0, yb = sy + r < ty0 + th - 1 ? sy + r : ty0 + th - 1;
         const int32_t  fall = (int32_t)spark[i].fall, iw = spark[i].iw;
@@ -1260,12 +1320,17 @@ static HOT void draw_sparks(core_t* k, int tx0, int ty0, int tw, int th) {
             const int half = r == 1 ? (dy == 0) : (int)sqrtf((float)in);
             const int xa = sx - half > tx0 ? sx - half : tx0, xb = sx + half < tx0 + tw - 1 ? sx + half : tx0 + tw - 1;
             uint16_t*      cp = k->colour + (y - ty0) * TILE_W - tx0;
-            const int32_t* zp = k->depth + (y - ty0) * TILE_W - tx0;
+            const int32_t* zp = (glass ? k->gdepth : k->depth) + (y - ty0) * TILE_W - tx0;
             for (int x = xa; x <= xb; x++) {
                 if (iw < zp[x] || cp[x] == WATER_KEY) continue;
                 const int      dx = x - sx;
                 const uint32_t a  = r == 1 ? spark[i].strength : (uint32_t)(((in - dx * dx) * fall) >> 8);
                 if (a < 4) continue;
+                if (glass == 1) {
+                    const uint32_t o = cp[x], b = 256 - (a > 256 ? 256 : a), e = 256 - b;
+                    cp[x] = (uint16_t)(((o >> 11) * b + cr * e + 128) >> 8 << 11 | (((o >> 5) & 63) * b + cg * e + 128) >> 8 << 5 | ((o & 31) * b + cb * e + 128) >> 8);
+                    continue;
+                }
                 cp[x] = add565(cp[x], cr * a >> 8, cg * a >> 8, cb * a >> 8);
             }
         }
@@ -1296,7 +1361,7 @@ static HOT void draw_tiles(core_t* k) {
         meter_lap(M_SHADE);
         k->water = 0;
         int kind = -1;
-        for (int cls = 0; cls < CLASSES; cls++) {
+        for (int cls = 0; cls < PANES; cls++) {
             for (int c = 0; c < CORES; c++) {
                 const core_t* from = &S.core[c];
                 const int     b    = tile * CLASSES + cls;
@@ -1321,6 +1386,9 @@ static HOT void draw_tiles(core_t* k) {
             }
         }
         meter_lap(M_BAKED + (kind < 0 ? 0 : kind > K_ACTOR ? K_ACTOR : kind));
+        int panes = 0;
+        for (int c = 0; S.glass && c < CORES; c++) panes += S.core[c].count[tile * CLASSES + PANES];
+        if (panes) draw_glass(k, tile, tx0, ty0);
         // For the pond: where it begins, and what stands before it
         uint8_t* top = S.top[tile];
         memset(top, 255, TILE_W);
@@ -1343,7 +1411,7 @@ static HOT void draw_tiles(core_t* k) {
         }
         meter_lap(M_AFTER);
         if (S.f->glow != NULL) draw_glow(k, S.f->glow, tx0, ty0, tw, th);
-        draw_sparks(k, tx0, ty0, tw, th);
+        draw_sparks(k, tx0, ty0, tw, th, panes);
         meter_lap(M_SPARKS);
         for (int y = 0; y < th; y++) memcpy(S.fb + (ty0 + y) * S.w + tx0, k->colour + y * TILE_W, (size_t)tw * 2);
         meter_lap(M_COPY);
@@ -1444,6 +1512,7 @@ static void lights(float ka, float kb, float dark) {  // in the dots: steps fine
 void stage_draw(uint16_t* fb, const stage_frame_t* f) {
     if (!S.ready) return;
     S.fb = fb, S.f = f;
+    S.glass = f->glass != NULL && f->cam.pos[2] < f->glass->z - 0.05f && S.core[0].gdepth && S.core[0].gcolour && S.core[1].gdepth && S.core[1].gcolour ? f->glass : NULL;
     S.w = f->w > 0 && f->w < DEMO_W ? f->w : DEMO_W, S.h = f->h > 0 && f->h < DEMO_H ? f->h : DEMO_H;
     S.half_w = S.w / 2.0f, S.half_h = S.h / 2.0f;
     const float sy = sinf(f->cam.yaw), cy = cosf(f->cam.yaw), sp = sinf(f->cam.pitch), cp = cosf(f->cam.pitch);
@@ -1490,6 +1559,11 @@ void stage_draw(uint16_t* fb, const stage_frame_t* f) {
         int         j  = i;
         for (; j > 0 && sort_key[S.item[j - 1]] > d; j--) S.item[j] = S.item[j - 1];
         S.item[j] = it;
+    }
+    if (S.glass && n < MAX_ITEMS) {  // last: the order does not matter
+        S.item[n++] = PANES_ITEM;
+        for (int i = 0; i < f->nactors && n < MAX_ITEMS; i++)
+            if (S.glass->mirrors >> i & 1) S.item[n++] = MIRROR_ITEM + i;
     }
     // first of all what takes long: the flames and the sparks
     int jobs = 0, job[2];

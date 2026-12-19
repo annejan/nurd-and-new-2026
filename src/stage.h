@@ -23,7 +23,7 @@ typedef struct {
     const void* level[STAGE_LEVELS];  // uint32_t, or uint16_t for STAGE_SKY
 } stage_tex_t;
 
-enum { STAGE_OPAQUE, STAGE_GROUND, STAGE_CUTOUT, STAGE_SKY, STAGE_WATER };
+enum { STAGE_OPAQUE, STAGE_GROUND, STAGE_CUTOUT, STAGE_SKY, STAGE_WATER, STAGE_GLASS };
 
 typedef struct {
     const float*        verts;  // x, y, z in metres, u, v in texels
@@ -113,10 +113,25 @@ typedef struct {
     float focal;       // 1: 90 degrees across
 } stage_cam_t;
 
+// In a glint's strength: from behind the glass, so added to what hangs there.
+// The others are mirrored, and drawn over it: added to a pale curtain, a
+// colour would be lost
+#define STAGE_LIT 0x8000
+// Windows that mirror a little: all in one plane, north of the eye
+typedef struct {
+    float         z;         // where the plane is
+    stage_chunk_t panes;     // STAGE_GLASS, in front of what hangs behind them; only where they are seen is there a mirror
+    float         strength;  // how much of the mirrored actors shows, 0 to 1
+    uint32_t      mirrors;   // a bit for each of the frame's actors: this one is mirrored
+    const render_particle_t* glints;  // lights in the panes, placed behind the plane; filled by nglints()
+    int (*nglints)(void);    // called after sparks(), on the same core; at most 160 show
+} stage_glass_t;
+
 typedef struct {
     stage_cam_t              cam;
     const stage_set_t*      set;
     const stage_glow_t*     glow;  // or NULL
+    const stage_glass_t*    glass;  // or NULL
     void (*flame)(void);             // draws glow->px, or NULL; called on either core when it is in sight
     const render_particle_t* parts;  // filled by sparks(), which returns how many; on either core
     int (*sparks)(void);

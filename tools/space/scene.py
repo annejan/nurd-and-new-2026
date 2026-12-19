@@ -1262,19 +1262,7 @@ def level(p, x0, x1, y0, y1, z, material, up=True, holes=(), xs=(), ys=(), over=
 
 # ---------------------------------------------------------------- the street
 
-# The street windows from west to east, as the photo of 2018 has them: panes
-# from west to east and how wide. "dd": two small panes, one over the other,
-# both in a dark frame; "dw", "wd": only the upper, the lower one; "": one large pane
-PANES = [
-    [("dd", 0.42), ("", 0)],
-    [("dw", 0.55), ("", 0), ("wd", 0.55)],
-    [("", 0), ("dd", 0.55)],
-    [("dd", 0)],
-    [("dd", 0.55), ("", 0), ("wd", 0.58)],
-    [("dw", 0.62), ("", 0)],
-]
-POST = 0.07  # a white post between two panes
-CROSS = WZ1 - 0.56  # the bar between the two small panes
+PANES, POST, CROSS = P.PANES, P.POST, P.CROSS
 
 
 def window(p, x0, x1, panes, white, dark, sill, brick, glow, sill_x=None, y_of=lambda x, y: (x, y), head=True):

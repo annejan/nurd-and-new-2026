@@ -43,6 +43,21 @@ WINDOWS = [
     (-0.4, 2.5), (-4.0, -1.0), (-7.3, -4.5),  # west of the door: the bar's side, then two at the desks
     (4.35, 4.75), (5.45, 8.65), (9.15, 12.3),  # east of it: the narrow one, the Pac-Man's, the closed curtains
 ]
+# The street windows from west to east, as the photo of 2018 has them: panes
+# from west to east and how wide. "dd": two small panes, one over the other,
+# both in a dark frame; "dw", "wd": only the upper, the lower one; "": one large pane
+PANES = [
+    [("dd", 0.42), ("", 0)],
+    [("dw", 0.55), ("", 0), ("wd", 0.55)],
+    [("", 0), ("dd", 0.55)],
+    [("dd", 0)],
+    [("dd", 0.55), ("", 0), ("wd", 0.58)],
+    [("dw", 0.62), ("", 0)],
+]
+POST = 0.07  # a white post between two panes
+CROSS = WINDOW_Z[1] - 0.56  # the bar between the two small panes
+DARK_FRAME = 0.05  # round a small pane
+GLASS_Y = 0.09  # where the glass mirrors: before the curtains and the ghost
 GHOST = (0.35, 0.10, 1.25)  # the blue one, low in the window west of the door
 INVADER = (6.65, 0.10, 1.25)  # the dark one in the Pac-Man's window
 PACMAN = (7.60, 0.10, 1.35)  # the yellow one
@@ -124,6 +139,24 @@ FAIRY = [(-0.3, 3.4, 2.35), (1.6, 4.6, 2.25), (4.8, 3.4, 2.35), (4.8, 6.4, 2.30)
 FAIRY_DESKS = [(-7.2, 1.8, 2.35), (-4.4, 3.2, 2.25), (-0.9, 1.8, 2.35), (-0.9, 8.8, 2.35), (-4.4, 8.6, 2.25), (-7.2, 7.6, 2.35)]
 
 
+def panes():
+    """The glass between the frames, as scene.window() builds them: x0, x1, z0, z1."""
+    out, w, d = [], POST, DARK_FRAME
+    for (x0, x1), row in zip(WINDOWS, PANES):
+        wide, a = (x1 - x0) - sum(q for _, q in row), x0
+        for i, (kind, q) in enumerate(row):
+            b = a + (q or wide)
+            l, r = a + (w if i == 0 else w / 2), b - (w if i == len(row) - 1 else w / 2)
+            if not kind:
+                out.append((l, r, WINDOW_Z[0] + w, WINDOW_Z[1] - w))
+            else:
+                for k, z0, z1 in ((kind[0], CROSS + w, WINDOW_Z[1] - w), (kind[1], WINDOW_Z[0] + w, CROSS)):
+                    e = d if k == "d" else 0
+                    out.append((l + e, r - e, z0 + e, z1 - e))
+            a = b
+    return out
+
+
 def header():
     def v3(p):  # to the demo's axes
         return "{%.3ff, %.3ff, %.3ff}" % (p[0], p[2], p[1])
@@ -159,6 +192,8 @@ def header():
     o.append("static const float p_sofa[4] = {%.3ff, %.3ff, %.3ff, %.4ff};  // x, y, z, yaw" % (SOFA_SEAT[0], SOFA_SEAT[2], SOFA_SEAT[1], SOFA_SEAT[3]))
     o.append("static const float p_floor_bed[4] = {%.3ff, %.3ff, %.3ff, %.4ff};" % (FLOOR_BED[0], FLOOR_BED[2], FLOOR_BED[1], FLOOR_BED[3]))
     o.append("static const float p_bartender[3] = {%.3ff, %.3ff, %.4ff};  // x, z, yaw" % BARTENDER)
+    o.append("#define P_GLASS_Z %.3ff" % GLASS_Y)
+    o.append("static const float p_panes[%d][4] = {%s};  // x0, x1, y0, y1" % (len(panes()), ", ".join("{%.3ff, %.3ff, %.3ff, %.3ff}" % q for q in panes())))
     return "\n".join(o) + "\n"
 
 

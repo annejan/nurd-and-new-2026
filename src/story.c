@@ -1087,6 +1087,7 @@ static stage_actor_t* here[STAGE_ACTORS];
 static int            nhere, who_here[STAGE_ACTORS];
 static int            cold;  // they are in the street
 
+static int stars_from;  // where the fireworks begin in parts
 static int all_sparks(void) {
     np = 0;
     const float t = N.t;
@@ -1096,11 +1097,8 @@ static int all_sparks(void) {
         part(DOOR_X, 1.1f, P_HALL_Z0, 0.75f, rgbf(1, 0.62f, 0.26f), 0.16f * N.door);
         part(DOOR_X, 0.6f, P_HALL_Z0, 0.6f, rgbf(1, 0.58f, 0.22f), 0.14f * N.door);
     }
-    if (t > T_LIGHT && t < T_DOOR + 2) {  // a light behind the curtain: somebody comes
-        const float k = smooth(T_LIGHT, T_LIGHT + 0.15f, t) * (0.9f + 0.1f * sinf(t * 23));
-        const float x = mixf(1.2f, DOOR_X, smooth(T_LIGHT + 0.3f, T_DOOR - 0.7f, t));
-        part(x, 1.5f, -0.05f, 0.62f, rgbf(1, 0.66f, 0.28f), 0.50f * k * (1 - smooth(T_DOOR, T_DOOR + 0.6f, t)));
-    }
+    if (t > T_DOOR - 1.0f && t < T_DOOR + 1 && N.outside)  // the hall's lamp goes on, behind the door's pane (the curtain's light: glints)
+        part(DOOR_X, 1.50f, -0.04f, 0.40f, rgbf(1, 0.72f, 0.36f), 0.42f * smooth(T_DOOR - 1.0f, T_DOOR - 0.85f, t) * (1 - smooth(T_DOOR, T_DOOR + 0.5f, t)));
     for (int i = 0; cold && i < nhere; i++)
         if (who_here[i] < PEOPLE) breath(who_here[i], t, N.fade);
     if (t > B(50.4f) && t < B(52)) {  // the tap runs
@@ -1110,8 +1108,58 @@ static int all_sparks(void) {
         }
     }
     // the fireworks last: there can be more of them than the stage shows
+    stars_from = np;
     if (N.outside && t > T_MIDNIGHT - 1.4f) fireworks(t);
     return np;
+}
+
+// ---- What the windows mirror: the people, and lights. The panes are in one
+// plane, so that a mirrored light is one behind the house.
+#define GLINTS 160  // src/stage.c shows no more
+static render_particle_t glint[GLINTS];
+static int               nglint;
+static void              glint_at(float x, float y, float z, float size, uint16_t colour, float k) {
+    if (nglint >= GLINTS || k <= 0.01f) return;
+    render_particle_t* p = &glint[nglint++];
+    p->pos[0] = x, p->pos[1] = y, p->pos[2] = z;
+    p->size = size, p->colour = colour, p->strength = (uint16_t)(minf(k, 1) * 256);
+}
+static int all_glints(void) {
+    static const float lamp[3] = {P_STREET_LAMP};
+    const float        t = N.t;
+    nglint = 0;
+    // The fireworks stand over the roof and too high for a true mirror: as if
+    // low ones went off across the road
+    const int stars = np - stars_from, step = stars / (GLINTS - 10) + 1;
+    for (int i = stars_from; i < np; i += step) {
+        const render_particle_t* p = &parts[i];
+        if (p->pos[1] < 9) continue;
+        glint_at(p->pos[0], 1.7f + (p->pos[1] - 18) * 0.24f, fabsf(p->pos[2]), p->size * 1.1f, p->colour, p->strength * (0.9f / 256));
+    }
+    glint_at(lamp[0], 2.4f, 2 * P_GLASS_Z - lamp[2], 0.45f, rgbf(0.85f, 0.90f, 1), (t < T_LIGHT || t > T_SPACE ? 0.30f : 0.0f) * N.fade);
+    if (t > T_LIGHT && t < T_DOOR + 1) {  // a light in the curtain: somebody comes. Many soft ones: one alone is a ball
+        const float k = 0.17f * smooth(T_LIGHT, T_LIGHT + 0.12f, t) * (1 - smooth(T_DOOR - 0.6f, T_DOOR, t));
+        for (int i = 0; i < 8; i++) {
+            glint_at(0.95f + 0.45f * (i % 4), 1.20f + 0.75f * (i / 4), P_GLASS_Z + 0.02f, 0.95f, rgbf(1, 0.80f, 0.42f), k);
+            if (k > 0.01f) glint[nglint - 1].strength |= STAGE_LIT;
+        }
+    }
+    return nglint;
+}
+
+static float    pane_v[(int)(sizeof(p_panes) / sizeof(p_panes[0])) * 4][5];
+static uint16_t pane_q[sizeof(p_panes) / sizeof(p_panes[0]) * 4];
+static void     windows(stage_glass_t* g, const stage_tex_t* tex, float strength) {
+    const int n = (int)(sizeof(p_panes) / sizeof(p_panes[0]));
+    for (int i = 0; i < n * 4; i++) {
+        const float* q = p_panes[i / 4];
+        const int    c = i & 3;
+        pane_v[i][0] = q[c == 1 || c == 2], pane_v[i][1] = q[2 + (c >> 1)], pane_v[i][2] = P_GLASS_Z, pane_q[i] = (uint16_t)i;
+    }
+    *g = (stage_glass_t){.z = P_GLASS_Z, .strength = strength, .glints = glint, .nglints = all_glints};
+    g->panes = (stage_chunk_t){.verts = pane_v[0], .quads = pane_q, .nv = (uint16_t)(n * 4), .nq = (uint16_t)n, .tex = tex, .density = 1, .mode = STAGE_GLASS, .two_sided = 1};
+    for (int i = 0; i < nhere; i++)
+        if (who_here[i] < PEOPLE && here[i]->pos[2] < P_GLASS_Z) g->mirrors |= 1u << i;
 }
 
 // The bloom of the brightest burst: a soft round picture, added
@@ -1216,9 +1264,15 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
 
     // What moves is lit here. The lamps come from above and from the camera's
     // side, so that faces show; the party's or the fireworks' light from L.from
+    float         mirror_k = 0.34f;
+#ifndef ESP_PLATFORM
+    if (getenv("STORY_GLASS")) mirror_k = (float)atof(getenv("STORY_GLASS"));
+#endif
     const float   fx = -N.ahead[0], fz = -N.ahead[1];
+    stage_glass_t glass;
+    if (N.outside) windows(&glass, set.tex, mirror_k);
     stage_frame_t f = {
-        .cam = cam, .set = &set, .glow = glow.size[0] > 0 ? &glow : NULL, .flame = bloom, .parts = parts, .sparks = all_sparks, .actors = here, .nactors = nhere,
+        .cam = cam, .set = &set, .glow = glow.size[0] > 0 ? &glow : NULL, .glass = N.outside ? &glass : NULL, .flame = bloom, .parts = parts, .sparks = all_sparks, .actors = here, .nactors = nhere,
         .light = {.mood = L.mood, .ambient = L.ambient * N.fade, .sun = {L.sun * N.fade * (0.45f * fx + 0.3f * fz), L.sun * N.fade * 0.75f, L.sun * N.fade * (0.45f * fz - 0.3f * fx)},
                   .fire_pos = {L.from[0], L.from[1], L.from[2]}, .fire = N.fade * L.fire * (fire ? 2.6f * minf(N.flash, 1.1f) : kb), .fire_radius = fire || L.mood == 1 ? 30 : 9},
     };
