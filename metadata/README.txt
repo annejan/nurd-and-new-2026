@@ -4,6 +4,7 @@ Unzip this in the root of the SD card. That makes:
   apps/com.annejan.nurdandnew2026/  the app and its icons
   nurdnew/                          the story's data and the song
 Then start "NURD AND NEW 2026" from the launcher. Esc leaves.
+After the last song line, press keys: every key is a rocket.
 
 For the desktop build, put the files of nurdnew/ in data/story/.
 
