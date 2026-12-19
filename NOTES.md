@@ -259,8 +259,9 @@ music sessions use; see `~/Projects/music/code/renders/ace/ponycamp_story/run.sh
   a picture (worst 40.10; all large 29.58, worst 44.61; all small 23.13). The
   whole film: 33.5 fps, 0 underruns of the music, 0 PPA failures, 206 of 5552
   pictures replaced before they were shown. Loading set.bin takes 8.2 s. The
-  desktop's 0.41 ms is 70 times less, not 42. Nobody has watched it on the
-  badge: the host's camera gave black pictures.
+  desktop's 0.41 ms is 70 times less, not 42. The host's camera gave
+  black pictures. The release build runs on the badge too, started by the
+  human from the launcher.
 - AppFS: 32 pages of 64K free (the broker, earlier that day). The badge server
   has `fs_mkdir` from 0.8.8.
 
