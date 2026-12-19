@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "demo.h"
 #include "meter.h"
@@ -108,6 +109,7 @@ static void enlarge(void) {
         }
 }
 
+static int  badge;  // as on the badge: the days to go, the hints, the LEDs
 static void picture(float t) {
     const uint32_t ms = (uint32_t)(t * 1000 + 0.5f);
     ov.count = 0;
@@ -121,6 +123,18 @@ static void picture(float t) {
     }
     enlarge();
     overlay_composite(NULL, &ov, panel);
+    if (badge) {  // its six LEDs, along the top
+        uint8_t rgb[6][3];
+        story_leds(ms, rgb);
+        for (int i = 0; i < 6; i++)
+            for (int y = 0; y < 14; y++)
+                for (int x = 0; x < 40; x++) panel[y * OV_W + 250 + i * 50 + x] = (uint16_t)(rgb[i][0] >> 3 << 11 | rgb[i][1] >> 2 << 5 | rgb[i][2] >> 3);
+    }
+}
+// --keys: pressed one after the other from 155 s on, every 0.3 s
+static void press(const char* keys, float t) {
+    static int done;
+    for (; keys != NULL && keys[done] && 155 + done * 0.3f <= t; done++) story_key((uint32_t)((155 + done * 0.3f) * 1000), keys[done]);
 }
 
 static void to_rgb(uint8_t* out) {
@@ -190,6 +204,7 @@ static void bench(float from, float to, float step) {
 }
 
 int main(int argc, char** argv) {
+    const char* keys = NULL;
     const char *shot = NULL, *dir = NULL;
     float       at = 0, from = 0, to = 0, step = 1, fps = 0, bench_fps = 5;
     int         do_bench = 0, mute = 0, sizes = 0;
@@ -206,6 +221,8 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--size") == 0) sizes = 1;
         else if (strcmp(argv[i], "--mute") == 0) mute = 1;
         else if (strcmp(argv[i], "--bare") == 0) bare = 1;
+        else if (strcmp(argv[i], "--badge") == 0) badge = 1;
+        else if (strcmp(argv[i], "--keys") == 0 && more) keys = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--small") == 0) story_set_size(STORY_SMALL);
         else if (strcmp(argv[i], "--large") == 0) story_set_size(STORY_LARGE);
         else {
@@ -214,6 +231,7 @@ int main(int argc, char** argv) {
         }
     }
     static const char* const names[STORY_FILES] = STORY_FILE_NAMES;
+    if (badge) story_set_now((int64_t)time(NULL), 1);
     for (int i = 0; i < STORY_FILES; i++) {
         char   path[64];
         size_t size = 0;
@@ -231,6 +249,7 @@ int main(int argc, char** argv) {
     if (to <= 0) to = story_length_ms() / 1000.0f;
 
     if (shot != NULL) {
+        press(keys, at);
         picture(at);
         printf("%u triangles, %u pixels drawn, %d words and pictures over it\n", (unsigned)stage_triangles(), (unsigned)stage_pixels(), ov.count);
         return write_ppm(shot);
@@ -239,6 +258,7 @@ int main(int argc, char** argv) {
         for (int n = 0; from + n * step < to; n++) {
             char path[512];
             snprintf(path, sizeof(path), "%s/t%07.2f.ppm", dir, from + n * step);
+            press(keys, from + n * step);
             picture(from + n * step);
             if (write_ppm(path) != 0) return 1;
         }
@@ -289,15 +309,19 @@ int main(int argc, char** argv) {
         if (SDL_OpenAudio(&want, NULL) == 0) SDL_PauseAudio(0), music = 1;
     }
     const uint32_t start = SDL_GetTicks();
+    float          now_s = from, encore = 0;
     for (;;) {
         SDL_Event e;
         while (SDL_PollEvent(&e))
             if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
                 SDL_Quit();
                 return 0;
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge) {
+                if (!encore && story_key((uint32_t)(now_s * 1000), e.key.keysym.sym)) encore = now_s - SDL_GetTicks() / 1000.0f;
+                else if (encore) story_key((uint32_t)(now_s * 1000), e.key.keysym.sym);
             }
-        const float t = music ? music_ms() / 1000.0f : (SDL_GetTicks() - start) / 1000.0f + from;
-        if (t >= to) break;
+        const float t = now_s = encore ? encore + SDL_GetTicks() / 1000.0f : music ? music_ms() / 1000.0f : (SDL_GetTicks() - start) / 1000.0f + from;
+        if (t >= to && !encore) break;
         picture(t);
         SDL_UpdateTexture(tex, NULL, panel, OV_W * 2);
         SDL_RenderCopy(ren, tex, NULL, NULL);

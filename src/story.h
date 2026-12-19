@@ -31,5 +31,16 @@ void story_render(uint16_t* fb, uint32_t t_ms);
 void story_size(const uint16_t* fb, int* w, int* h);
 enum { STORY_AS_PLANNED, STORY_LARGE, STORY_SMALL };
 void story_set_size(int which);  // for measurements
+// On the badge only. Before the first story_load(): the date (seconds since
+// 1970), for "9 days to go!" on the card; hints: say that keys do something
+void story_set_now(int64_t unix_s, int hints);
+// A key was pressed, at the time t_ms of the same clock as story_render's. On
+// the card it starts the encore: the street at midnight, where each key sends
+// up a rocket. It goes on past story_length_ms(). 1: the key was used
+int  story_key(uint32_t t_ms, int key);
+int  story_playing(void);
+// The badge's six LEDs at this time: the bar, the knocks, the countdown, the
+// fireworks. Call it after story_render() of the same time
+void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
 // The words, at OV_W x OV_H (src/overlay.h)
 void story_overlay(struct ov_frame_s* f, uint32_t t_ms);

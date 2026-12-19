@@ -117,6 +117,16 @@ typedef struct {
 // The others are mirrored, and drawn over it: added to a pale curtain, a
 // colour would be lost
 #define STAGE_LIT 0x8000
+// A wet street: the ground at y = 0 south of z = 0 mirrors what the picture
+// shows of a wall before the eye, and the sky over it. Worked out on the
+// finished picture, so that lights, sparks and people are in it too
+typedef struct {
+    float    amount;             // 0 to 1
+    float    kerb;               // the road, south of this z, is wetter than the pavement
+    float    north[2], south[2]; // the walls that are mirrored, on both sides of the street: z, height
+    uint16_t sky;                // where the picture does not go: RGB565
+} stage_wet_t;
+
 // Windows that mirror a little: all in one plane, north of the eye
 typedef struct {
     float         z;         // where the plane is
@@ -124,6 +134,7 @@ typedef struct {
     float         strength;  // how much of the mirrored actors shows, 0 to 1
     float         sheen;     // of two slanting streaks, which go along with the eye; 0 to 1
     uint32_t      mirrors;   // a bit for each of the frame's actors: this one is mirrored
+    uint32_t      behind;    // this one is behind the curtain: only a shadow in the panes
     const render_particle_t* glints;  // lights in the panes, placed behind the plane; filled by nglints()
     int (*nglints)(void);    // called after sparks(), on the same core; at most 160 show
 } stage_glass_t;
@@ -133,6 +144,7 @@ typedef struct {
     const stage_set_t*      set;
     const stage_glow_t*     glow;  // or NULL
     const stage_glass_t*    glass;  // or NULL
+    const stage_wet_t*      wet;    // or NULL
     void (*flame)(void);             // draws glow->px, or NULL; called on either core when it is in sight
     const render_particle_t* parts;  // filled by sparks(), which returns how many; on either core
     int (*sparks)(void);

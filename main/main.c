@@ -18,11 +18,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "bsp/device.h"
 #include "bsp/display.h"
 #include "bsp/input.h"
+#include "bsp/led.h"
 #include "bsp/power.h"
+#include "bsp/rtc.h"
 #include "bsp/storage.h"
 #include "demo.h"
 #include "meter.h"
@@ -64,9 +67,38 @@ static esp_err_t mount_sd_card(void) {
 
 static bool audio_on;
 
+// The six LEDs, 25 times a second from a task of its own: they hang on a slow
+// bus, which a picture must not wait for
+static volatile uint32_t leds_ms;  // the story's time for them, 0: off
+static uint8_t           leds_rgb[6][3];
+static volatile bool     leds_on;
+static void leds_task(void* arg) {
+    (void)arg;
+    uint8_t shown[18] = {1};
+    bsp_led_set_mode(false);
+    while (leds_on) {
+        uint8_t now[18];
+        memcpy(now, leds_rgb, sizeof(now));  // torn now and then: nobody sees it
+        if (memcmp(now, shown, sizeof(now)) != 0) {
+            for (int i = 0; i < 6; i++) bsp_led_set_pixel_rgb(i, now[i * 3], now[i * 3 + 1], now[i * 3 + 2]);
+            if (bsp_led_send() != ESP_OK) break;
+            memcpy(shown, now, sizeof(shown));
+        }
+        vTaskDelay(pdMS_TO_TICKS(40));
+    }
+    bsp_led_clear();
+    bsp_led_set_mode(true);  // the launcher's again
+    leds_ms = 0;
+    vTaskDelete(NULL);
+}
+
 static void leave(void) {
     tpk_crashlog_pause(true);
     ESP_LOGI(TAG, "Leaving");
+    if (leds_on) {
+        leds_on = false;
+        for (int i = 0; i < 30 && leds_ms != 0; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
     if (audio_on) {
         tpk_audio_stop();  // a restart while I2S plays can leave a light-blue screen
     }
@@ -480,6 +512,9 @@ void app_main(void) {
     const bool overlay = ppa_overlay_init(560 * 208 * 4);
     if (overlay) tpk_display_set_overlay(ppa_overlay_draw, NULL);
     loading_overlay = overlay;
+    // The date, for the card: what the clock says, or nothing when it was never set
+    bsp_rtc_update_time();
+    story_set_now((int64_t)time(NULL), 1);
     // No data: a red screen for 3 s and a line in the log
     if (!have_card || !load_story()) {
         ESP_LOGE(TAG, "No story: %s", have_card ? story_error() : "no SD card");
@@ -533,8 +568,13 @@ void app_main(void) {
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     tpk_sdlog_flush();
 
+    leds_on = true, leds_ms = 1;
+    if (xTaskCreatePinnedToCore(leds_task, "leds", 3072, NULL, 2, NULL, 0) != pdPASS) leds_on = false, leds_ms = 0;
+
     phase_t       phase;
     const int64_t start_us = esp_timer_get_time();
+    uint32_t      now_ms = 0, encore_ms = 0, key_ms = 0;  // the encore runs on its own clock, from encore_ms on
+    int64_t       encore_us = 0;
     phase_begin(&phase);
     unsigned frame = 0;
 
@@ -560,6 +600,13 @@ void app_main(void) {
                 phase_end(&phase);
                 leave();
             }
+            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && story_key(now_ms, event.args_keyboard.ascii)) {
+                if (encore_us == 0) {
+                    encore_us = esp_timer_get_time(), encore_ms = now_ms;
+                    ESP_LOGI(TAG, "Encore at %lu ms", (unsigned long)now_ms);
+                }
+                key_ms = now_ms;
+            }
         }
         tpk_crashlog_progress();
 
@@ -581,15 +628,16 @@ void app_main(void) {
             continue;
         }
         const int64_t  t0   = esp_timer_get_time();
-        const uint32_t t_ms = show_ms(start_us);
+        const uint32_t t_ms = now_ms = encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
         // the story ends in black by itself; leave before the music would start over
         const uint32_t music = audio_on ? music_length_ms() : 0, total = music > 0 && music < story_length_ms() ? music : story_length_ms();
-        if (t_ms + 40 >= total) {
+        if (encore_us ? t_ms - key_ms > 60000 : t_ms + 40 >= total) {  // the encore: a minute without a key
             ESP_LOGI(TAG, "The story ended after %lu ms", (unsigned long)t_ms);
             phase_end(&phase);
             leave();
         }
         story_render(pic, t_ms);
+        story_leds(t_ms, leds_rgb);
         ov_frame_t* ov = ppa_overlay_frame(pic);
         if (ov != NULL) {
             ov->count = 0;

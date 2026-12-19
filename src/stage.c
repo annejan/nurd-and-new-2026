@@ -185,6 +185,9 @@ static struct {
     uint16_t* fb;
     const stage_frame_t* f;
     const stage_glass_t* glass;  // of this picture, or NULL
+    const stage_wet_t*   wet;
+    uint8_t  ground[DEMO_H / 2][(DEMO_W / 2 + 7) / 8];  // a bit for each 2x2 pixels: the ground shows
+    uint8_t* puddles;  // 64 x 64, how wet
     float    R[3][3];  // world to camera
     float    P[3][3];  // the same, x and y in sixteenths of a pixel at 1 m
     int      w, h;  // of this picture
@@ -281,6 +284,14 @@ int stage_init(void) {
             q->dk = (uint8_t)(bayer[(y + 1) & 3][3 - x] * 4 + 2);
             q->rb = b << 2 | b << 22;
         }
+    if ((S.puddles = fast_alloc(64 * 64)) != NULL) {
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++) {  // waves that fit the square, so that it repeats without a seam
+                const float a = x * (6.2831853f / 64), b = y * (6.2831853f / 64);
+                const float v = sinf(a + 2 * b + 1) + sinf(2 * a - b + 4) + 0.7f * sinf(3 * a + 2 * b + 2) + 0.6f * sinf(a - 4 * b) + 0.45f * sinf(5 * a + 3 * b + 5) + 0.3f * sinf(7 * a - 6 * b);
+                S.puddles[y * 64 + x] = (uint8_t)(minf(maxf((v - 0.15f) * 0.9f, 0), 1) * 255);
+            }
+    }
     for (int i = 0; i < 256; i++) wave_table[i] = (int8_t)(127 * sinf(i * 6.2831853f / 256));
     S.ready = 1;
     return 0;
@@ -522,8 +533,8 @@ INLINE int in_front(const sv_t* a) {
     return a->iw != 0;
 }
 // `way`: 1, or -1 in a mirror, where all turn the other way round
-static HOT void setup_actor(core_t* k, const sv_t* vs, const stage_mesh_t* m, int way) {
-    const how_t     how = {.kind = K_ACTOR, .tex = ACTOR_TEX, .cull = 1, .cls = way < 0 ? MIRRORED : 0};
+static HOT void setup_actor(core_t* k, const sv_t* vs, const stage_mesh_t* m, int way, int panes) {
+    const how_t     how = {.kind = K_ACTOR, .tex = ACTOR_TEX, .cull = 1, .cls = panes ? MIRRORED : 0};
     const uint16_t* ix  = m->quads;
     int64_t         area;
     for (int n = m->nq; n > 0; n--, ix += 4) {
@@ -714,14 +725,14 @@ static HOT void shadow_triangles(core_t* k, const sv_t* vs, const stage_mesh_t* 
 }
 
 // `glass`: not the actor but its picture behind a mirror that stands at this z
-static void actor_item(core_t* k, const stage_actor_t* a, const float* glass) {
+static void actor_item(core_t* k, const stage_actor_t* a, const float* glass, int dim) {
     const stage_light_t* L  = &S.f->light;
     const float          s = sinf(a->yaw), c = cosf(a->yaw);
     const float          Y[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
     const float          mid[3]  = {a->pos[0], a->pos[1] + a->centre, glass ? 2 * *glass - a->pos[2] : a->pos[2]};
     float                z;
     const int            seen = in_sight(mid, a->radius, &z);
-    const int            dark = S.f->set->shadow > 0.02f && a->shadow && !glass;
+    const int            dark = S.f->set->shadow > 0.02f && a->shadow && !glass && !dim;
     if (!seen && !dark) return;
 
     // The shadow's matrix: w = (Ly - y), and a point on the ground is
@@ -786,10 +797,11 @@ static void actor_item(core_t* k, const stage_actor_t* a, const float* glass) {
 #endif
     const float         px = S.f->cam.focal * HALF_W / maxf(z, 0.3f);  // pixels to a metre
     const int           fine = px > lod[0] ? 0 : px > lod[1] ? 1 : px > lod[2] ? 2 : 3;
-    const stage_mesh_t* m    = &a->mesh[glass && fine < 3 ? fine + 1 : fine];
-    actor_vertices(bones, m, k->verts, L->ambient * 4096.0f + 64);
+    const stage_mesh_t* m    = &a->mesh[(glass || dim) && fine < 3 ? fine + 1 : fine];
+    if (dim) for (int i = 0; i < a->nbones; i++) memset(bones[i].sun, 0, sizeof(bones[i].sun)), memset(bones[i].fire, 0, sizeof(bones[i].fire)), bones[i].f0 = 64;
+    actor_vertices(bones, m, k->verts, (dim ? 0.06f : L->ambient) * 4096.0f + 64);
     meter_lap(M_VERTS);
-    setup_actor(k, k->verts, m, glass ? -1 : 1);
+    setup_actor(k, k->verts, m, glass ? -1 : 1, glass || dim);
     k->st.verts += m->nv;
     meter_lap(M_TRIS);
 }
@@ -961,13 +973,14 @@ static void core_setup(core_t* k) {
             if (S.glass && S.glass->nglints) place_sparks(S.glass->glints, S.glass->nglints(), 1);
             meter_lap(M_LIGHTS);
         } else if (i < f->nactors) {
-            actor_item(k, f->actors[i], NULL);
+            actor_item(k, f->actors[i], NULL, 0);
         } else if (i < f->nactors + f->set->nchunks) {
             chunk_item(k, &f->set->chunks[i - f->nactors]);
         } else if (i == PANES_ITEM) {
             chunk_item(k, &S.glass->panes);
         } else if (i >= MIRROR_ITEM) {
-            actor_item(k, f->actors[i - MIRROR_ITEM], &S.glass->z);
+            const int a = i - MIRROR_ITEM;
+            actor_item(k, f->actors[a], S.glass->behind >> a & 1 ? NULL : &S.glass->z, S.glass->behind >> a & 1);
         } else {
             const int g = (i - f->nactors - f->set->nchunks) * CARDS_ITEM;
             card_item(k, g, g + CARDS_ITEM < f->set->ncards ? g + CARDS_ITEM : f->set->ncards);
@@ -1371,6 +1384,91 @@ static HOT void draw_sparks(core_t* k, int tx0, int ty0, int tw, int th, int pan
     }
 }
 
+// -------------------------------------------------------------- the wet street
+
+// Where the ground is what one sees: there the depth is the plane's
+static HOT void find_ground(core_t* k, int tx0, int ty0, int tw, int th) {
+    const float f = 1.0f / (S.f->cam.focal * HALF_W), e = -DEPTH / S.f->cam.pos[1];
+    const float ax = S.R[0][1] * f * e, ay = -S.R[1][1] * f * e;  // a pixel to the right, down
+    const float z0 = ((tx0 + 0.5f - HALF_W) * S.R[0][1] * f + (HALF_H - ty0 - 0.5f) * S.R[1][1] * f + S.R[2][1]) * e;
+    for (int y = 0; y < th; y += 2) {
+        const int32_t* zp = k->depth + y * TILE_W;
+        uint8_t*       o = S.ground[(ty0 + y) >> 1] + (tx0 >> 4);
+        float          z = z0 + ay * y;
+        for (int x = 0; x < tw; x += 16) {
+            unsigned bits = 0;
+            for (int b = 0; b < 8; b++, z += ax * 2) {
+                const float off = (float)zp[x + b * 2] - z;
+                bits |= (unsigned)(z > 0 && fabsf(off) < z * 0.02f) << b;
+            }
+            *o++ = (uint8_t)bits;
+        }
+    }
+}
+
+// What the ground at this place of the picture mirrors, and how much (0 to 32)
+typedef struct {
+    float sx, sy, k;
+} wet_t;
+static HOT wet_t wet_at(float px, float py) {
+    const stage_wet_t* W = S.wet;
+    const float*       E = S.f->cam.pos;
+    const float        f = 1.0f / (S.f->cam.focal * HALF_W), u = (px - HALF_W) * f, v = (HALF_H - py) * f;
+    const float        dx = S.R[0][0] * u + S.R[1][0] * v + S.R[2][0], dy = S.R[0][1] * u + S.R[1][1] * v + S.R[2][1], dz = S.R[0][2] * u + S.R[1][2] * v + S.R[2][2];
+    wet_t              o = {0, -1, 0};
+    if (dy > -0.004f) return o;
+    const float t = -E[1] / dy, gx = E[0] + dx * t, gz = E[2] + dz * t;
+    if (gz > -0.06f) return o;
+    const uint8_t p = S.puddles[(((int)((gz + 512) * 9.0f)) & 63) * 64 + (((int)((gx + 512) * 7.0f)) & 63)];
+    // flat to the ground it mirrors most
+    const float c = -dy / sqrtf(1 + u * u + v * v), g = 1 - c, fres = 0.10f + 0.90f * g * g * g;
+    o.k = W->amount * fres * (gz < W->kerb ? 0.30f + 0.70f * p * (1 / 255.0f) : 0.10f + 0.45f * p * (1 / 255.0f)) * 32;
+    // the way on: to a wall, or over it to the sky
+    const float* w = dz > 0 ? W->north : W->south;
+    const float  s = fabsf(dz) > 0.02f ? (w[0] - gz) / dz : 99.0f, h = -dy * s;
+    float        q[3] = {dx, -dy, dz};
+    if (s > 0 && h < w[1]) q[0] = gx + dx * s - E[0], q[1] = h - E[1], q[2] = w[0] - E[2];
+    const float cz = S.R[2][0] * q[0] + S.R[2][1] * q[1] + S.R[2][2] * q[2];
+    if (cz < 0.05f) return o;
+    const float m = 1 / (cz * f);
+    o.sx = HALF_W + (S.R[0][0] * q[0] + S.R[0][1] * q[1] + S.R[0][2] * q[2]) * m;
+    o.sy = HALF_H - (S.R[1][0] * q[0] + S.R[1][1] * q[1] + S.R[1][2] * q[2]) * m;
+    return o;
+}
+
+static HOT void wet_street(int xa, int xb) {
+    const uint32_t sky = (S.wet->sky | (uint32_t)S.wet->sky << 16) & NIGHT;
+    for (int y = 0; y < S.h; y++) {
+        const uint8_t* bits = S.ground[y >> 1];
+        uint16_t*      out  = S.fb + y * S.w;
+        wet_t          a    = {0};
+        int            have = -1;  // where `a` is for
+        for (int x = xa; x < xb; x += 16) {
+            const unsigned b = bits[x >> 4];
+            if (b == 0) continue;
+            if (have != x) a = wet_at((float)x, y + 0.5f);
+            const wet_t z = wet_at((float)(x + 16), y + 0.5f);
+            have          = x + 16;
+            const int   n = xb - x < 16 ? xb - x : 16;
+            int32_t     sx = (int32_t)(a.sx * 65536), sy = (int32_t)(a.sy * 65536), kk = (int32_t)(a.k * 65536);
+            const int   known = a.sy >= 0 && z.sy >= 0;
+            const int32_t mx = known ? (int32_t)((z.sx - a.sx) * 4096) : 0, my = known ? (int32_t)((z.sy - a.sy) * 4096) : 0, mk = (int32_t)((z.k - a.k) * 4096);
+            for (int i = 0; i < n; i++, sx += mx, sy += my, kk += mk) {
+                if (!(b >> (i >> 1) & 1)) continue;
+                const uint32_t k = (uint32_t)(kk + (S.dots[y & 3][(x + i) & 3].dk << 10)) >> 16;
+                if (k == 0 || k > 31) continue;
+                // a rough mirror: each pixel looks a little up or down
+                const int      ty = (sy >> 16) + (((i * 5 + y * 3) & 7) - 3), tx = sx >> 16;
+                uint32_t       c  = sky;
+                if (known && ty >= 0 && ty < S.h && tx >= 0 && tx < S.w) c = S.fb[ty * S.w + tx], c = (c | c << 16) & NIGHT;
+                const uint32_t p = (out[x + i] | (uint32_t)out[x + i] << 16) & NIGHT, o = ((p * (32 - k) + c * k) >> 5) & NIGHT;
+                out[x + i]       = (uint16_t)(o | o >> 16);
+            }
+            a = z;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the tiles
 
 static HOT void draw_tiles(core_t* k) {
@@ -1423,6 +1521,7 @@ static HOT void draw_tiles(core_t* k) {
         int panes = 0;
         for (int c = 0; S.glass && c < CORES; c++) panes += S.core[c].count[tile * CLASSES + PANES];
         if (panes) draw_glass(k, tile, tx0, ty0);
+        if (S.wet) find_ground(k, tx0, ty0, tw, th);
         // For the pond: where it begins, and what stands before it
         uint8_t* top = S.top[tile];
         memset(top, 255, TILE_W);
@@ -1524,6 +1623,11 @@ static void phase_tiles_1(void) {
     draw_tiles(&S.core[1]);
     S.core[1].us += (uint32_t)(now() - t0);
 }
+static void phase_wet_1(void) {
+    meter_lap(M_NONE);
+    wet_street((S.w / 2 + 15) & ~15, S.w);
+    meter_lap(M_MIRROR);
+}
 static void phase_mirror_1(void) {
     meter_lap(M_NONE);
     mirror(S.w / 2, S.w);
@@ -1546,6 +1650,7 @@ static void lights(float ka, float kb, float dark) {  // in the dots: steps fine
 void stage_draw(uint16_t* fb, const stage_frame_t* f) {
     if (!S.ready) return;
     S.fb = fb, S.f = f;
+    S.wet = f->wet != NULL && f->wet->amount > 0.01f && S.puddles != NULL && f->cam.pos[1] > 0.1f ? f->wet : NULL;
     S.glass = f->glass != NULL && f->cam.pos[2] < f->glass->z - 0.05f && S.core[0].gdepth && S.core[0].gcolour && S.core[1].gdepth && S.core[1].gcolour ? f->glass : NULL;
     S.w = f->w > 0 && f->w < DEMO_W ? f->w : DEMO_W, S.h = f->h > 0 && f->h < DEMO_H ? f->h : DEMO_H;
     S.half_w = S.w / 2.0f, S.half_h = S.h / 2.0f;
@@ -1572,6 +1677,7 @@ void stage_draw(uint16_t* fb, const stage_frame_t* f) {
     int   n = 0;
     float z;
     for (int i = 0; i < f->nactors && n < MAX_ITEMS; i++) {
+        if (S.glass && S.glass->behind >> i & 1) continue;
         const stage_actor_t* a = f->actors[i];
         const float          dx = a->pos[0] - f->cam.pos[0], dz = a->pos[2] - f->cam.pos[2];
         sort_key[i] = dx * dx + dz * dz, S.item[n++] = i;
@@ -1597,7 +1703,7 @@ void stage_draw(uint16_t* fb, const stage_frame_t* f) {
     if (S.glass && n < MAX_ITEMS) {  // last: the order does not matter
         S.item[n++] = PANES_ITEM;
         for (int i = 0; i < f->nactors && n < MAX_ITEMS; i++)
-            if (S.glass->mirrors >> i & 1) S.item[n++] = MIRROR_ITEM + i;
+            if ((S.glass->mirrors | S.glass->behind) >> i & 1) S.item[n++] = MIRROR_ITEM + i;
     }
     // first of all what takes long: the flames and the sparks
     int jobs = 0, job[2];
@@ -1648,6 +1754,13 @@ void stage_draw(uint16_t* fb, const stage_frame_t* f) {
         meter_lap(M_MIRROR);
         if (S.start) S.join();
         else phase_mirror_1();
+    }
+    if (S.wet) {
+        if (S.start) S.start(phase_wet_1);
+        wet_street(0, (S.w / 2 + 15) & ~15);
+        meter_lap(M_MIRROR);
+        if (S.start) S.join();
+        else phase_wet_1();
     }
     S.mirror_us = (uint32_t)(now() - t0);
 }
