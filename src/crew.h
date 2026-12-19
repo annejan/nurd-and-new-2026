@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Those who move in the story (tools/space/crew.py): eight nurds, the green
-// door's leaf, a loose bottle of mate. Each is a skeleton of stiff parts; an
+// door's leaf, a loose bottle of mate, the space's cat. Each is a skeleton of stiff parts; an
 // actor's pose is a few angles for each bone, made anew for every frame.
 
 #pragma once
@@ -16,7 +16,7 @@
 
 // The eight by what tells them apart. N_NEW is the one who arrives: a winter
 // coat, a scarf, a backpack. Nobody is a portrait of anybody.
-enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CREW_COUNT };
+enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CAT, CREW_COUNT };
 #define PEOPLE 8
 // All eight have a bottle of mate in the right hand, hidden until a pose shows
 // it (pose_mate, move_tend). These two drink from it by themselves on a stool
@@ -33,6 +33,15 @@ enum {
 };
 // The door: its leaf, and where a hand holds it on the hall's side
 enum { D_LEAF, D_HANDLE };
+// The cat. With every angle 0 it sits; the chest hinges on the rump and takes
+// the front legs and the head along. CAT_LIDS: its eyes are shut when that
+// bone is not turned, open when it is turned back over the head; never hidden.
+// CAT_HAND_R: the lower half of the right front leg; the left one is stiff.
+// The tail is a bow round its left side.
+enum {
+    CAT_ROOT, CAT_CHEST, CAT_HEAD, CAT_EAR_L, CAT_EAR_R, CAT_LIDS,
+    CAT_PAW_L, CAT_PAW_R, CAT_HAND_R, CAT_TAIL_1, CAT_TAIL_2, CAT_TAIL_3, CAT_BONES
+};
 
 // The space's green door. crew_add(DOOR, P_DOOR_HINGE at y = 0, yaw): its
 // origin is the foot of its hinge edge, the west one; the handle is at the

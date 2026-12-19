@@ -1244,3 +1244,138 @@ void move_startle(pose_t* p, int who, float t) {
     feet(p, &B, 0.06f * B.hip);
     neck(p);
 }
+
+// ---------------------------------------------------------------- the cat
+
+// From the actor to its chest
+static int cat_chest(const pose_t* p, frame_t* C) {
+    if (!crew_ready()) return 0;
+    frame_t      R;
+    const float* at = crew_bone(CAT, CAT_ROOT);
+    pose_turn(&p->j[CAT_ROOT], R.r);
+    for (int i = 0; i < 3; i++) R.t[i] = at[i] + p->lift[i];
+    child(&R, crew_bone(CAT, CAT_CHEST), &p->j[CAT_CHEST], C);
+    return 1;
+}
+// The head as the actor has it, whatever the chest does: turned down, to its
+// right, on one ear
+static void cat_head_set(pose_t* p, const frame_t* C, const joint_t* want) {
+    float W[3][3], l[3][3];
+    pose_turn(want, W);
+    turn_into(C, (const float(*)[3])W, l);
+    angles((const float(*)[3])l, -p->j[CAT_CHEST].X, &p->j[CAT_HEAD]);
+}
+static void cat_head(pose_t* p, float down, float right, float roll) {
+    frame_t       C;
+    const joint_t want = {{down, right, roll}};
+    if (cat_chest(p, &C)) cat_head_set(p, &C, &want);
+}
+
+void pose_cat_eyes(pose_t* p, float open) {
+    open = clampf(open, 0, 1);
+    p->j[CAT_LIDS].X   = -1.0f * open;
+    p->scale[CAT_LIDS] = 1 - 0.28f * smooth(0.6f, 1, open);  // open they are inside the head
+}
+
+// A breath goes into the chest, not into the head and the legs on it
+static void cat_breath(pose_t* p, float size) {
+    p->scale[CAT_CHEST] = size;
+    p->scale[CAT_HEAD] = p->scale[CAT_PAW_L] = p->scale[CAT_PAW_R] = 1 / size;
+}
+// An ear twitches now and then, never both
+static void cat_ears(pose_t* p, float t) {
+    const float l = frac(t / 5.3f + 0.31f) * 5.3f, r = frac(t / 7.9f + 0.62f) * 7.9f;
+    if (l < 0.36f) p->j[CAT_EAR_L].Y = -0.55f * sinf(PI * l / 0.36f) * hop(l / 0.18f + 0.5f);
+    if (r < 0.36f) p->j[CAT_EAR_R].Y = 0.55f * sinf(PI * r / 0.36f) * hop(r / 0.18f + 0.5f);
+}
+// The last two parts of the tail: a slow swing and, every 3.7 s, two flicks
+static void cat_tail(pose_t* p, float t, float k) {
+    const float f = frac(t / 3.7f + 0.2f) * 3.7f, flick = f < 1.1f ? sinf(PI * f / 1.1f) * fabsf(sinf(2 * PI * f / 1.1f)) : 0;
+    const float up = 0.12f + 0.10f * sinf(t * 1.3f) + 1.0f * flick;
+    p->j[CAT_TAIL_2].X += -0.22f * k * flick;
+    p->j[CAT_TAIL_3].X += -up * k;
+    p->j[CAT_TAIL_3].Y += 0.25f * k * flick;
+}
+
+void move_cat_sit(pose_t* p, float t) {
+    memset(p, 0, sizeof(*p));
+    cat_breath(p, 1 + 0.014f * sinf(t * 2 * PI / 2.6f));
+    // it looks where it likes: to one side for some seconds, then to another
+    const float n = floorf(t / 4.6f), u = smooth(0, 0.7f, t - n * 4.6f);
+    const float a = sinf(n * 2.4f), b = sinf((n + 1) * 2.4f), to = a + (b - a) * u;
+    cat_head(p, 0.04f + 0.04f * sinf(n * 1.7f + u * 1.7f), 0.28f * to, 0.06f * to);
+    // a slow blink: shut in 0.35 s, 0.3 s shut, open in 0.6 s
+    const float f = frac(t / 5.7f + 0.55f) * 5.7f;
+    pose_cat_eyes(p, 1 - smooth(0, 0.35f, f) + smooth(0.65f, 1.25f, f));
+    cat_ears(p, t);
+    cat_tail(p, t, 1);
+}
+
+void move_cat_loaf(pose_t* p, float t) {
+    memset(p, 0, sizeof(*p));
+    const float in = sinf(t * 2 * PI / 3.4f);
+    p->lift[1] = -0.025f;
+    cat_breath(p, 1.0f + 0.018f * in);
+    p->j[CAT_CHEST].X = 1.40f;
+    p->scale[CAT_PAW_L] = p->scale[CAT_PAW_R] = 0.5f;  // the front legs: all inside it
+    cat_head(p, -0.06f + 0.02f * in, 0.10f, 0.05f);
+    // every 9 s one look at the world through half an eye
+    const float f = frac(t / 9 + 0.4f) * 9;
+    pose_cat_eyes(p, 0.45f * smooth(0, 0.8f, f) * (1 - smooth(2.2f, 3.2f, f)));
+    cat_ears(p, t);
+    cat_tail(p, t * 0.7f, 0.5f);
+}
+
+void move_cat_look(pose_t* p, const float at[3], float k) {
+    frame_t C, H;
+    joint_t now;
+    float   d[3];
+    if (k <= 0 || !cat_chest(p, &C)) return;
+    child(&C, crew_bone(CAT, CAT_HEAD), &p->j[CAT_HEAD], &H);
+    out_of(&H, crew_bone(CAT, CAT_LIDS), d);  // between its eyes
+    for (int i = 0; i < 3; i++) d[i] = at[i] - d[i];
+    angles((const float(*)[3])H.r, 0, &now);
+    const float right = clampf(atan2_(d[0], d[2]), -1.3f, 1.3f), up = clampf(atan2_(d[1], sqrtf(d[0] * d[0] + d[2] * d[2])), -0.8f, 0.9f);
+    now.X += (-up - now.X) * k, now.Y += (right - now.Y) * k, now.Z *= 1 - 0.7f * k;
+    cat_head_set(p, &C, &now);
+}
+
+void move_cat_wash(pose_t* p, float t) {
+    const float f = frac(t / MOVE_CAT_WASH) * MOVE_CAT_WASH;
+    // up, five licks, three strokes over ear and face, down
+    const float up = smooth(0.3f, 0.9f, f) * (1 - smooth(5.9f, 6.6f, f)), wipe = smooth(3.3f, 3.7f, f) * (1 - smooth(5.7f, 6.1f, f));
+    const float lick = f > 0.9f && f < 3.4f ? 0.5f - 0.5f * cosf((f - 0.9f) * 2 * PI / 0.5f) : 0;
+    const float stroke = f > 3.6f && f < 5.79f ? 0.5f - 0.5f * cosf((f - 3.6f) * 2 * PI / 0.73f) : 0;
+    frame_t     C, H;
+    move_cat_sit(p, t);
+    if (!cat_chest(p, &C)) return;
+    // the head comes down to the paw; for the strokes it leans into it
+    joint_t now;
+    child(&C, crew_bone(CAT, CAT_HEAD), &p->j[CAT_HEAD], &H);
+    angles((const float(*)[3])H.r, 0, &now);
+    const joint_t want = {{0.42f - 0.22f * lick + 0.10f * wipe, 0.30f - 0.15f * wipe, -0.12f - 0.22f * wipe}};
+    for (int i = 0; i < 3; i++) now.a[i] += (want.a[i] - now.a[i]) * up;
+    cat_head_set(p, &C, &now);
+    const float eyes = p->j[CAT_LIDS].X / -1.0f;
+    pose_cat_eyes(p, eyes + (0.38f * (1 - wipe) - eyes) * up);
+    // the paw: to the mouth, then up behind the ear and down over the eye
+    child(&C, crew_bone(CAT, CAT_HEAD), &p->j[CAT_HEAD], &H);
+    const float* shoulder = crew_bone(CAT, CAT_PAW_R);
+    const float  upper = -crew_bone(CAT, CAT_HAND_R)[1], lower = 0.066f;  // to the middle of the paw
+    const float  rest[3] = {shoulder[0], shoulder[1] - upper - lower, shoulder[2]};
+    float        hang[3], to[3], a[3], b[3];
+    const float  mouth[3] = {0.012f, 0.005f, 0.098f}, ear[3] = {0.060f, 0.072f, 0.045f}, cheek[3] = {0.046f, 0.020f, 0.078f};
+    out_of(&C, rest, hang);
+    out_of(&H, mouth, a);
+    a[1] += 0.010f * lick;
+    out_of(&H, ear, b), out_of(&H, cheek, to);
+    mix3(b, to, b, stroke);
+    mix3(a, a, b, wipe);
+    mix3(to, hang, a, up);
+    to[2] += 0.035f * sinf(PI * up);  // before the bib, not through it
+    const float pole[3] = {0.5f, -1, 0.35f};
+    joint_t     leg, hand;
+    limb(&C, shoulder, upper, lower, to, pole, 0, 0, &leg, &hand);
+    const float go = smooth(0, 0.15f, up);  // straight it has no elbow to speak of
+    for (int i = 0; i < 3; i++) p->j[CAT_PAW_R].a[i] = leg.a[i] * go, p->j[CAT_HAND_R].a[i] = hand.a[i] * go;
+}

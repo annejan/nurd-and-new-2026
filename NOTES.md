@@ -205,6 +205,15 @@ in a copy.
 - `src/stage.c`, `draw_tiles`, clears the tile's colour too (2026-12-19):
   undrawn seam pixels showed another tile's old colour. The pony project has
   the same fault. It writes 192 KB of internal RAM a picture.
+- Version 2 has, all in `src/stage.c` unless said: panes that mirror
+  (`draw_glass`, `sheen`), shadows behind the curtain (`behind`), a wet street
+  worked out on the finished picture (`wet_street`), snow (`src/story.c`),
+  screens that move (`set_screens`, `src/set.c`), the space's cat (`CAT`,
+  `move_cat_*`), the six LEDs (`story_leds`), and the encore after the card,
+  where each key is a rocket (`story_key`). At most 16 pictures over the
+  scene: the card with its badge extras uses all 16.
+- PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
+  (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
   the cast 1.3). Stay under that: `set.bin` at most 21 MB.
 

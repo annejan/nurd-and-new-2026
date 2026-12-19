@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 # SPDX-License-Identifier: MIT
-"""Makes those who move in the story: eight nurds, the front door's leaf and a
-loose bottle of mate, from tubes, balls and boxes, each part stiff on one bone.
+"""Makes those who move in the story: eight nurds, the front door's leaf, a
+loose bottle of mate and the space's cat, from tubes, balls and boxes, each part stiff on one bone.
 
     python3 tools/space/crew.py data/story/crew.bin [texture.png]
 
@@ -32,20 +32,23 @@ rng = np.random.default_rng(3)
 cells, cursor = {}, [0, 0, 0]
 
 
-def cell(name, w, h, fn, edge=0, fine=1):
+def cell(name, w, h, fn, edge=0, fine=1, at=None):
     """A rectangle of the texture, painted by fn(u, v) -> rgb. edge: so many
     texels round it repeat the picture's border, for what reads past it: the
     small levels, the dither, a surface near the eye. fine: points a texel,
-    across and down, for soft edges."""
-    if cursor[0] + w > W:
+    across and down, for soft edges. at: its place, for what came later and
+    fills a hole: the others stay where they are."""
+    if at is None and cursor[0] + w > W:
         cursor[0], cursor[1] = 0, cursor[1] + cursor[2]
         cursor[2] = 0
-    x, y = cursor[0], cursor[1]
-    cursor[0] += w
-    cursor[2] = max(cursor[2], h)
+    x, y = at or cursor[:2]
+    if at is None:
+        cursor[0] += w
+        cursor[2] = max(cursor[2], h)
     assert y + h <= H, "the texture is full"
-    at = lambda n: np.clip(((np.arange(n * fine) + 0.5) / fine - edge) / (n - 2 * edge), 0.5 / n / fine, 1 - 0.5 / n / fine)
-    u, v = np.meshgrid(at(w), at(h))
+    assert not TEX[y:y + h, x:x + w].any(), "another cell is there"
+    mid = lambda n: np.clip(((np.arange(n * fine) + 0.5) / fine - edge) / (n - 2 * edge), 0.5 / n / fine, 1 - 0.5 / n / fine)
+    u, v = np.meshgrid(mid(w), mid(h))
     c = np.empty((h * fine, w * fine, 3), np.float32)
     c[:] = fn(u, v)
     c = c.reshape(h, fine, w, fine, 3).mean((1, 3))
@@ -254,6 +257,61 @@ for i, (skin_, _, _) in enumerate(FACES):
     cell("s%d" % i, 16, 16, plain(skin_, 0.02))
     cell("lid%d" % i, 16, 16, lambda u, v, c=skin_: mix(plain(c, 0.02)(u, v) * 0.93, rgb("3a2418"), v > 0.72))
 cell("pane_in", 16, 16, plain("6e7c78", 0.02))  # the same pane from the hall: the night behind it
+
+
+# The cat, in the hole under the hats. Not quite black: what is black has no shape
+FUR, FUR_LIGHT, CAT_WHITE, CAT_EYE = "35333f", "45424f", "f4efe6", "d2ee3a"
+CAT_HEAD = (.068, .054, .056)  # half of its size
+
+
+def cat_face(u, v):
+    """Large eyes: from 8 m they are two lights, and all there is to see."""
+    c = plain(FUR, 0.05)(u, v)
+    back = (1 - FRONT) / 2
+    x = (np.interp(u, (0, back, 1 - back, 1), (0, 0.25, 0.75, 1)) - 0.5) * 2 * np.pi * CAT_HEAD[0]  # metres from the nose
+    y = (v - 0.5) * np.pi * 0.055  # down from its middle
+    a = np.abs(x)
+    c = mix(c, rgb(FUR_LIGHT), np.clip(1.3 - np.hypot((a - .030) / .026, (y + .002) / .026), 0, 1) * .8)
+    e = np.hypot((a - .031) / .0230, (y + .002 + .25 * (a - .031)) / .0212)  # its outer corner is the higher one
+    c = mix(c, rgb("0c0a10"), e < 1.0)
+    c = mix(c, rgb(CAT_EYE), e < .92)
+    c = mix(c, rgb("9ccc24"), (e < .92) & (y > .006))
+    c = mix(c, rgb("08070a"), np.hypot((a - .029) / .0070, (y + .002) / .0165) < 1)
+    c = mix(c, rgb("ffffff"), np.hypot((x - .030 * np.sign(x) + .005) / .0042, (y + .009) / .0042) < 1)
+    for k in (-1, 1):  # whiskers
+        c = mix(c, rgb("a8a4b4"), (a > .030) & (a < .078) & (np.abs(y - .026 - k * .0045 - k * .13 * (a - .030)) < .0011))
+    return c
+
+
+def cat_muzzle(u, v):
+    c = plain(FUR_LIGHT, 0.04)(u, v)
+    x, y = (u - .5), v - .5
+    c = mix(c, rgb("141218"), (np.abs(x) < .016) & (y > .02) | (np.abs(y - .22 + 2.6 * np.abs(np.abs(x) - .11)) < .05) & (np.abs(x) < .2))
+    return mix(c, rgb("f08a98"), (y < .04) & (np.abs(x) < .10 - .25 * np.maximum(0, y + .12)) & (y > -.30))
+
+
+def cat_chest(u, v):  # a white bib in front, wide at the neck
+    c = plain(FUR, 0.05)(u, v)
+    a = np.abs(u - .5)
+    return mix(c, rgb(CAT_WHITE), a < np.interp(v, (0, .25, .5, .8, .92), (.22, .19, .13, .07, 0)) + .012 * np.sin(v * 60))
+
+
+def cat_ear(u, v):
+    return mix(plain(FUR, 0.05)(u, v), rgb("e08c98"), np.abs(u - .5) < .17 * np.clip((v - .12) / .5, 0, 1))
+
+
+def cat_lid(u, v):  # an eye that is shut: a pale bow on the fur, its ends up
+    return mix(plain(FUR, 0.04)(u, v), rgb("b4b090"), (np.abs(v - .87 + 1.1 * (u - .5) ** 2) < .06) & (np.abs(u - .5) < .37))
+
+
+cell("cat_face", 96, 56, cat_face, edge=2, fine=4, at=(168, 144))
+cell("cat_chest", 48, 56, cat_chest, edge=2, fine=3, at=(264, 144))
+cell("cat_muzzle", 32, 24, cat_muzzle, edge=2, fine=4, at=(312, 144))
+cell("cat_lid", 24, 24, cat_lid, edge=2, fine=4, at=(344, 144))
+cell("cat_ear", 24, 24, cat_ear, edge=2, fine=4, at=(368, 144))
+cell("cat_fur", 16, 16, plain(FUR, 0.05), at=(312, 168))
+cell("cat_white", 16, 16, plain(CAT_WHITE, 0.03), at=(328, 168))
+FACE_CELLS.add("cat_face")
 print("texture used to row", cursor[1] + cursor[2])
 
 # ---------------------------------------------------------------- bodies
@@ -619,6 +677,76 @@ def bottle(name, q):
     return b
 
 
+def cat(name, q):
+    """The space's cat, as it sits: 0.30 m to the tips of its ears, its paws on
+    y = 0, its tail round its left side. Its chest hinges on its rump: forwards
+    it lies down (src/moves.c), and the front legs go under it."""
+    b = Body(name, {1.0: 1.0, 0.5: 0.65, 0.3: 0.39, 0.24: 0.3, 0.2: 0.2}[q])
+    fine, coarse = q > 0.6, q < 0.22
+    SH, EL = (.028, .140, .043), .074  # a shoulder; an elbow's height
+    head = np.array((0, .226, .019))
+    b.bone("root", None, (0, .07, -.012))
+    b.bone("chest", "root", (0, .07, -.012))
+    b.bone("head", "chest", (0, .186, -.006))
+    for s, k in ((-1, "L"), (1, "R")):
+        b.bone("ear" + k, "head", (s * .042, .262, .013))
+    b.bone("lids", "head", head)  # its middle: they go up and down round it
+    b.bone("pawL", "chest", (-SH[0], *SH[1:]))
+    b.bone("pawR", "chest", SH)
+    b.bone("handR", "pawR", (SH[0], EL, SH[2]))
+    # the tail: from behind round its left side, the tip beside its paw
+    bow = [(-.008, .017, -.064, .0165), (-.042, .017, -.058, .0165), (-.068, .016, -.038, .016), (-.079, .016, -.012, .0155), (-.081, .016, .014, .015),
+           (-.083, .018, .040, .014), (-.082, .027, .064, .012)]
+    for i in range(3):
+        b.bone("tail%d" % (i + 1), "tail%d" % i if i else "root", bow[2 * i])
+    for i in range(3):
+        b.tube("tail%d" % (i + 1), bow[2 * i:2 * i + 3:2 if coarse else 1], "cat_fur", 5, 1, side=(0, 1, 0))
+
+    low_q, b.q = b.q, b.q if coarse else max(b.q, 0.5)  # the two that make a cat of it stay round
+    b.ball("root", (0, .068, -.018), (.075, .069, .061), "cat_fur", 10, 5, small=True)
+    b.q = low_q
+
+    def paw(bone, x, z):
+        b.tube(bone, [(x, .014, z - .012, .013, .012), (x, .0145, z + .014, .0175, .0145), (x, .010, z + .031, .011, .009)], "cat_white", 6, 0)
+
+    for s in (-1, 1):
+        b.ball("root", (s * .050, .046, .010), (.029, .046, .046), "cat_fur", 6, 4, small=True)  # a thigh
+        paw("root", s * .054, .050)
+    b.tube("chest", [(0, .045, -.006, .060, .052), (0, .085, -.002, .070, .058), (0, .130, .005, .063, .054), (0, .172, .009, .052, .046), (0, .205, .012, .038, .034)], "cat_chest", 10, 0)
+    for s, k in ((-1, "L"), (1, "R")):
+        x, z = s * SH[0], SH[2]
+        low = "handR" if s > 0 else "pawL"
+        b.tube("paw" + k, [(x, SH[1], z - .004, .017), (x, EL, z, .0145)], "cat_fur", 5, 1)
+        b.tube(low, [(x, EL, z, .0145), (x, .036, z, .0135)], "cat_fur", 5, 0)
+        b.tube(low, [(x, .042, z, .0155), (x, .006, z + .002, .0165)], "cat_white", 5, 0)
+        paw(low, x, z + .006)
+    b.q = low_q if coarse else max(low_q, 0.5)
+    b.ball("head", head, CAT_HEAD, "cat_face", 12, 7, small=True)
+    b.q = low_q
+    b.ball("head", head + (0, -.020, .050), (.026, .016, .018), "cat_muzzle", 7, 4)
+    for s, k in ((-1, "L"), (1, "R")):
+        b.tube("ear" + k, [(s * .035, .246, .011, .032, .017), (s * .047, .280, .009, .018, .009), (s * .053, .302, .007, .002, .002)], "cat_ear", 6, 0)
+    if q > 0.28:  # smaller than that nobody sees if it blinks
+        # one band over both eyes: from no side does an eye look past it
+        up = .01 if fine else .04  # a head with fewer corners has them further out
+        on = lambda a, e, g: tuple(head + (g + up) * np.array(CAT_HEAD) * (np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)))
+        cols, g, u = (-.87, -.46, 0, .46, .87), (1.04, 1.08, 1.06, 1.08, 1.04), ((0, .5), (.5, 1), (0, .5), (.5, 1))
+        for e2, e3, g2, g3, v0, v1 in ((-.54, -.04, 0, .03, .5, 1), (-.04, .46, .03, -.04, 0, .5)):
+            for i in range(4):
+                a0, a1 = cols[i], cols[i + 1]
+                b.quad("lids", [on(a0, e2, g[i] + g2), on(a1, e2, g[i + 1] + g2), on(a1, e3, g[i + 1] + g3), on(a0, e3, g[i] + g3)], "cat_lid", (u[i][0], v0, u[i][1], v1))
+        for a in (cols[0], cols[-1]):  # and its sides
+            for e2, e3, g2, g3 in ((-.54, -.04, 1.04, 1.07), (-.04, .46, 1.07, 1.00)):
+                q4 = [on(a, e2, .90), on(a, e2, g2), on(a, e3, g3), on(a, e3, .90)]
+                b.quad("lids", q4 if a < 0 else [q4[1], q4[0], q4[3], q4[2]], "cat_fur", normal=(np.sin(a), 0, np.cos(a)))
+    # src/moves.c counts on this
+    at = b.at
+    assert abs(at[b.names["pawR"]][2] - at[b.names["handR"]][2]) < 1e-6
+    if fine:
+        assert sum(len(q) for q in b.v) < 700
+    return b
+
+
 #  0 the one who arrives; the others by what tells them apart
 CREW = [
     ("new", dict(top="coat", kind="coat", legs="denim", shoes="brown", hair=("short", "hairbrown"), pack=True, scarf=True, slim=.97)),
@@ -631,7 +759,7 @@ CREW = [
     ("blue", dict(top="breton", kind="hoodie", legs="denim", shoes="rose", hair=("bob", "hairblue"), slim=.95)),
 ]
 makers = [(n_, lambda q, n_=n_, i=i, k=k: person(n_, q, i, **k)) for i, (n_, k) in enumerate(CREW)]
-makers += [("door", lambda q: door("door", q)), ("bottle", lambda q: bottle("bottle", q))]
+makers += [("door", lambda q: door("door", q)), ("bottle", lambda q: bottle("bottle", q)), ("cat", lambda q: cat("cat", q))]
 
 if __name__ == "__main__":
     blob = bytearray()

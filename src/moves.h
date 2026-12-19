@@ -190,3 +190,36 @@ void pose_hat(pose_t* p, float k);
 void pose_mate(pose_t* p, int who, float k, float tilt);
 // N_NEW's backpack; k: 0 off, 1 on
 void pose_pack(pose_t* p, float k);
+
+// The space's cat: it ignores everything, the new year too. It has a pose_t
+// as the others have, with bones of its own (CAT_ROOT, ...): nothing above is
+// for it but pose_mix, which goes well between any two of these.
+//
+//     move_cat_sit(&p, t);
+//     move_cat_look(&p, at, k);                  // if it must look at something
+//     crew_add(CAT, x, sill_y, z, yaw, &p);
+//
+// Its paws are on crew_add's y, and it looks along its yaw. Sitting it is
+// 0.31 m high with its ears, and takes 0.08 m behind its place, 0.09 before it,
+// 0.10 to its left (the tail) and 0.08 to its right.
+// On a sill 0.17 m deep, the glass to the south at z0: yaw -PI / 2, its tail to
+// the glass, at z0 + 0.10; or yaw 0, its back to the glass, at z0 + 0.081; or
+// yaw PI, looking out, at z0 + 0.093. Up to 2 cm of it is then over the edge.
+void move_cat_sit(pose_t* p, float t);   // breathes, blinks slowly, the tip of the tail flicks
+// Lies, its paws under it: 0.18 m high, from 0.08 m behind its place to 0.20
+// before it. It sinks 2.5 cm into what it lies on. Its eyes are shut, half
+// open now and then.
+void move_cat_loaf(pose_t* p, float t);
+// Sits and washes, 0.12 m before it and 0.10 to its right: licks its right paw five times, wipes its face with it
+// three times, and begins again every MOVE_CAT_WASH seconds. At t = 0 and at
+// the end of each round it sits as move_cat_sit has it at the same t.
+#define MOVE_CAT_WASH 7.0f
+void move_cat_wash(pose_t* p, float t);
+// Turns the head of any of these to a point, k: 0 not, 1 all the way. at: x to
+// its right, y up from where it stands, z before it, metres (crew_local gives
+// it). Call it after the move, before crew_add. 75 degrees to a side at most.
+// Looking does not open its eyes: in a loaf it looks with them as they are;
+// pose_cat_eyes after it changes that.
+void move_cat_look(pose_t* p, const float at[3], float k);
+// open: 0 shut, 0.5 half, 1 open
+void pose_cat_eyes(pose_t* p, float open);

@@ -112,8 +112,20 @@ static void put(int who, float x, float y, float z, float yaw, const pose_t* p) 
     crew_add(who, x, y, z, yaw, p);
 }
 
+// The space's cat. It lies and sits where it likes and has no opinion on the new year
+static void cat_at(float x, float y, float z, float yaw, pose_t* p, const float* look, float k) {
+    if (look != NULL && k > 0) {
+        float at[3];
+        crew_local(x, y, z, yaw, look, at);
+        move_cat_look(p, at, k);
+    }
+    put(CAT, x, y, z, yaw, p);
+}
+static void cat_on_sill(void);
+
 static int leaf_there;
 static void leaf(void) {  // the green door, as far open as it is now
+    if (!leaf_there && N.outside) cat_on_sill();
     if (!leaf_there) put(DOOR, hinge_w[0], 0, hinge_w[1], DOOR_OPEN * N.door, NULL);
     leaf_there = 1;
 }
@@ -185,6 +197,17 @@ static void newcomer_place(float t) {
 }
 
 #define OPENER N_BEANIE
+// Behind the glass of the ghost's window. It watches the one who knocks; when
+// the light goes on it has seen enough. At midnight it washes
+#define SILL_X 0.98f
+static void cat_on_sill(void) {
+    const float t = N.t, nose[3] = {new_at.x, 1.40f, new_at.z};
+    pose_t      p;
+    if (t > T_MIDNIGHT) move_cat_wash(&p, t);
+    else move_cat_sit(&p, t);
+    cat_at(t > T_MIDNIGHT ? 1.25f : SILL_X, P_SILL, 0.20f, -PI / 2, &p, t < T_DROP ? nose : NULL,
+           smooth(T_LEAVE + 0.8f, T_LEAVE + 1.6f, t) * (1 - smooth(T_LIGHT + 0.2f, T_LIGHT + 0.9f, t)));
+}
 static void who_street(float t) {
     pose_t       p, q;
     float        bell[3];
@@ -420,9 +443,15 @@ static void at_keyboard(int who, int seat, float t) {  // asleep on the keyboard
 static void who_sofa(float t) {
     sleeper(N_TAIL, t, p_sofa, MOVE_SOFA, 0);
 }
+static void cat_asleep(float x, float y, float z, float yaw, float t) {
+    pose_t p;
+    move_cat_loaf(&p, t);
+    cat_at(x, y, z, yaw, &p, NULL, 0);
+}
 static void who_bed(float t) {
     sleeper(N_NEW, t, p_floor_bed, MOVE_FLOOR, 0);
     at_keyboard(N_TALL, 0, t);
+    if (t >= B(43.25f) - 0.01f) cat_asleep(P_DESK_X0 + 0.43f, P_DESK_H, p_seats[0][1] - 0.34f, -2.6f, t);
 }
 #define T_WAKE B(44.75f)
 static void who_wake(float t) {
@@ -620,6 +649,7 @@ static void who_new_year(float t) {  // the first of January, the second
     sleeper(N_BEARD, t, p_floor_bed, MOVE_FLOOR, 1);
     at_keyboard(N_TALL, 0, t);
     at_keyboard(N_SHORT, 3, t + 2);
+    if (t >= B(81.5f)) cat_asleep(p_floor_bed[0] + 0.33f, p_floor_bed[1] + 0.17f, p_floor_bed[2] + 0.06f, 0.5f, t);  // a warm place
 }
 static void who_yolo(float t) {  // the third: alone
     pose_t p, q;
@@ -1298,6 +1328,10 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     const int             n = crew_actors(&all);
     nhere = 0, passer = NULL;
     for (int i = 0; i < n && nhere < STAGE_ACTORS; i++) {
+        if (N.outside && put_who[i] == CAT && pos[2] < 0) {  // in the window: before the rooms that are not looked into
+            who_here[nhere] = CAT, here[nhere++] = all[i];
+            continue;
+        }
         if (shadow_there && N.outside && all[i]->pos[2] == 0.62f) {  // his shadow on the curtain shows, though he does not
             passer = all[i], who_here[nhere] = put_who[i], here[nhere++] = all[i];
             continue;

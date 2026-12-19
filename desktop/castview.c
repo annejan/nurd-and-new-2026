@@ -11,7 +11,8 @@
 //   castview --bench
 //   castview --feet
 //
-// Without --who: all eight side by side. --place: where the story has them
+// Without --who: all eight side by side. The cat has moves of its own, cat-sit,
+// cat-loaf, cat-wash and cat-look: with these it is alone (also --who 10). --place: where the story has them
 // (src/places.h), with boxes for the walls, the desks, the bar. --cam: from
 // where, and at what it looks. --run N,DT: N pictures side by side, DT seconds
 // between two. --sheet: a picture of each move, each place, the door, the
@@ -19,7 +20,7 @@
 // slide. Without --shot: a window. More: --street (the light of the night),
 // --hat, --mate, --nopack, --lod N (one mesh for all, 0 to 3), --door YAW (the
 // real door), --look x,y,z (all turn their heads to that point), --opener N
-// (who opens the green door), --bpm N, --list.
+// (who opens the green door), --bpm N, --list. For the cat: --yaw RAD, --sill.
 
 #include <SDL2/SDL.h>
 #include <pthread.h>
@@ -254,7 +255,8 @@ static float beats;     // of the moment shown
 static float reach[3];  // what a move reaches for, as the actor has it
 
 // What stands round one of them: 0 nothing
-enum { NONE, DESK, STOOL, TEND, BELL, GLASS, SOFA, BED, LEAF };
+enum { NONE, DESK, STOOL, TEND, BELL, GLASS, SOFA, BED, LEAF, SILL };
+#define SILL_H 0.4f
 #define SEAT_TO_DESK (P_DESK_X0 - p_seats[0][0])
 #define STOOL_TO_BAR (P_BAR_EDGE0 - p_stools[0][1])
 #define TEND_TO_BAR  (p_bartender[1] - P_BAR_EDGE1)
@@ -302,6 +304,9 @@ static void props(int what, float x, float z, float yaw, int real) {
             break;
         }
         case BED: near_box(-0.45f, 0, -1.0f, 0.45f, p_floor_bed[1], 1.0f, C_BED); break;
+        case SILL:  // 0.17 m deep, as the street windows have it
+            near_box(-0.4f, SILL_H - 0.04f, -0.085f, 0.4f, SILL_H, 0.085f, C_DESK);
+            break;
         case LEAF:  // the edge of a door held open, at the hand. The whole leaf would hide the next one
             near_box(reach[0] + 0.01f, 0, reach[2] - 0.02f, reach[0] + 0.05f, P_DOOR_H, reach[2] + 0.02f, C_LEAF);
             break;
@@ -366,6 +371,21 @@ static void m_startle(pose_t* p, int who, float t) {
     move_startle(p, who, t);
 }
 
+static void m_cat_sit(pose_t* p, int who, float t) {
+    move_cat_sit(p, t);
+}
+static void m_cat_loaf(pose_t* p, int who, float t) {
+    move_cat_loaf(p, t);
+}
+static void m_cat_wash(pose_t* p, int who, float t) {
+    move_cat_wash(p, t);
+}
+static void m_cat_look(pose_t* p, int who, float t) {  // at a fly that goes round
+    const float fly[3] = {0.8f * sinf(t * 1.2f), 0.25f + 0.35f * sinf(t * 1.9f), 0.8f};
+    move_cat_sit(p, t);
+    move_cat_look(p, fly, 1);
+}
+
 typedef struct {
     const char* name;
     void (*pose)(pose_t* p, int who, float t);
@@ -400,6 +420,10 @@ static const move_t moves[] = {
     {"count", m_count, .t = 0.10f, .gap = 0.90f, .el = 8, .party = 1},
     {"look_up", m_look_up, .t = 0.6f, .gap = 0.80f, .el = 8, .party = 1},
     {"startle", m_startle, .t = 0.5f, .gap = 0.80f, .el = 8},
+    {"cat-sit", m_cat_sit, .t = 1.5f, .az = 30, .el = 12, .three = {1.5f, 2.95f, 6.5f}, .one = CAT},
+    {"cat-loaf", m_cat_loaf, .t = 2.0f, .az = 40, .el = 20, .three = {2.0f, 4.0f, 6.9f}, .one = CAT},
+    {"cat-look", m_cat_look, .t = 1.0f, .az = 15, .el = 10, .three = {0.3f, 1.4f, 3.9f}, .one = CAT},
+    {"cat-wash", m_cat_wash, .t = 1.4f, .az = 30, .el = 10, .three = {1.4f, 4.0f, 4.35f}, .one = CAT},
 };
 #define MOVES ((int)(sizeof(moves) / sizeof(moves[0])))
 
@@ -635,6 +659,8 @@ typedef struct {
     float far;       // the distance of the line-up, 0: as the move wants
     int   looks;
     float look[3];   // at what all of them look
+    float yaw;       // the cat's
+    int   sill;      // under the cat
 } view_t;
 
 static uint16_t fb[DEMO_W * DEMO_H];
@@ -661,11 +687,11 @@ static void picture(const view_t* v) {
     box_nv = box_nq = 0;
     crew_begin();
     if (v->place != NULL) place_boxes(), v->place->people(v->t);
-    const int   cols = m->cols ? m->cols : PEOPLE;
+    const int   cols = m->cols ? m->cols : PEOPLE, alone = m->one == CAT;
     const float high = m->props == SOFA ? p_sofa[1] : m->props == BED ? p_floor_bed[1] : 0;  // on what it is put
     float       mid[3] = {0, 0.95f, 0}, wide = 1.2f;
     for (int i = 0; i < PEOPLE; i++) {
-        if (v->place != NULL || (v->who != -1 && i != v->who)) continue;
+        if (v->place != NULL || alone || (v->who != -1 && i != v->who)) continue;
         float  x, z;
         pose_t p;
         spot(v, i, &x, &z);
@@ -676,6 +702,19 @@ static void picture(const view_t* v) {
         if (v->nopack) pose_pack(&p, 0);
         if (v->looks) pose_look(&p, i, x, high, z, 0, v->look, 1);
         crew_add(i, x, high, z, 0, &p);
+    }
+    if (alone && v->place == NULL) {
+        pose_t p;
+        const float y = v->sill ? SILL_H : 0;
+        if (v->sill) props(SILL, 0, 0, 0, 0);
+        m->pose(&p, CAT, v->t);
+        if (v->looks) {
+            float l[3];
+            crew_local(0, y, 0, v->yaw, v->look, l);
+            move_cat_look(&p, l, 1);
+        }
+        crew_add(CAT, 0, y, 0, v->yaw, &p);
+        mid[1] = y + 0.14f;
     }
     if (v->who < 0) wide = (cols - 1) * m->gap * 0.5f + 0.75f;
     if (v->door_on) crew_add(DOOR, hinge_w[0], 0, hinge_w[1], v->door, NULL);
@@ -701,7 +740,7 @@ static void picture(const view_t* v) {
         // far enough for all of them, a little from above
         if (focal <= 0) focal = v->who < 0 ? 1.5f : 1.7f;
         const int   rows = v->who < 0 ? (PEOPLE + cols - 1) / cols : 1;
-        const float need = v->who < 0 ? maxf(wide, rows * 1.6f * DEMO_W / DEMO_H * 0.5f) : 1.6f;
+        const float need = alone ? 0.32f : v->who < 0 ? maxf(wide, rows * 1.6f * DEMO_W / DEMO_H * 0.5f) : 1.6f;
         const float d = v->far > 0 ? v->far : need * focal * 1.04f + (rows - 1) * 1.2f, az = (v->who >= 0 && m->az1 != 0 ? m->az1 : m->az) * PI / 180, el = (v->far > 0 ? 5 : m->el) * PI / 180;
         pos[0] = at[0] + d * sinf(az) * cosf(el), pos[1] = at[1] + d * sinf(el), pos[2] = at[2] + d * cosf(az) * cosf(el);
     }
@@ -989,6 +1028,8 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--door") == 0 && more) v.door_on = 1, v.door = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--cam") == 0 && more) v.has_cam = sscanf(argv[++i], "%f,%f,%f,%f,%f,%f", &v.cam[0], &v.cam[1], &v.cam[2], &v.cam[3], &v.cam[4], &v.cam[5]) == 6;
         else if (strcmp(argv[i], "--look") == 0 && more) v.looks = sscanf(argv[++i], "%f,%f,%f", &v.look[0], &v.look[1], &v.look[2]) == 3;
+        else if (strcmp(argv[i], "--yaw") == 0 && more) v.yaw = (float)atof(argv[++i]);
+        else if (strcmp(argv[i], "--sill") == 0) v.sill = 1;
         else if (strcmp(argv[i], "--street") == 0) v.street = 1;
         else if (strcmp(argv[i], "--hat") == 0) v.hat = 1;
         else if (strcmp(argv[i], "--mate") == 0) v.mate = 1;
@@ -1008,6 +1049,8 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    if (v.who == CAT && v.m->one != CAT) v.m = find("cat-sit");
+    if (v.who == CAT) v.who = -1;  // its moves show nobody else
     if (v.who >= PEOPLE || v.who < -2) return 1;
     const int play = isnan(v.t);
     if (play) v.t = v.place != NULL ? v.place->t : v.m->t;
