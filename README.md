@@ -7,7 +7,9 @@ invitation to [NURD AND NEW 2026](https://nurdspace.nl/NURD_AND_NEW_2026),
 work, a door that opens and a bar that is a rainbow: 2 minutes and 46 seconds,
 one song. Bring your own chaos.
 
-Watch it: <https://youtu.be/iUvvBAsbQ5g>
+[![Live on the badge: midnight, with the LEDs in the fireworks' colour](https://i.ytimg.com/vi/-QjLJ6drFfU/hqdefault.jpg)](https://youtu.be/-QjLJ6drFfU)
+
+Watch it live on the badge: <https://youtu.be/-QjLJ6drFfU>
 
 ## What is in it
 
@@ -15,8 +17,16 @@ Watch it: <https://youtu.be/iUvvBAsbQ5g>
   [3D model](https://github.com/NURDspace/nurdspace-vr) and a street photo,
   with light baked by Blender's Cycles. Each texel holds two pictures of the
   light: the lamps, and the party or the flash of the fireworks.
-- Eight people on skeletons, drawn and moved by code.
-- The renderer of the PonyCamp demo 2027 (`src/stage.c`): both cores, tiles
+- Eight people and a cat on skeletons, drawn and moved by code. The cat has no
+  opinion on the new year.
+- Windows that mirror who knocks on them, a wet street, snow, screens that
+  move, an arcade game that plays itself.
+- The badge's six LEDs play along: the knocks, the rainbow bar, the countdown,
+  the fireworks.
+- The card counts the days that are left. Press keys there: every key is a
+  rocket.
+- About 29 pictures a second on the badge, with the renderer of the PonyCamp
+  demo 2027 (`src/stage.c`): both cores, tiles
   in internal RAM. The picture is 400x240 or 320x192; the PPA scales it to the
   800x480 panel and puts the words on top at full resolution.
 - A song made with ACE-Step 1.5, streamed from the SD card (IMA ADPCM).
@@ -33,12 +43,13 @@ The desktop (SDL2), same C code:
 
     make -C desktop
     ./desktop/story               # Esc quits
+    ./desktop/story --badge       # with the LEDs, the days to go and the rockets
     ./desktop/story --bench
     ./desktop/story --shot 155 card.ppm
 
 The video:
 
-    ./desktop/story --video 25 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 800x480 -r 25 -i - \
+    ./desktop/story --large --video 25 | ffmpeg -f rawvideo -pix_fmt rgb24 -s 800x480 -r 25 -i - \
         -i data/story/music.flac -c:v libx264 -crf 20 -pix_fmt yuv420p -c:a aac -b:a 192k -t 166 story.mp4
 
 ## Data
