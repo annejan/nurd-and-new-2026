@@ -12,7 +12,7 @@ PORT ?= /dev/ttyACM0
 # Application metadata
 APP_SLUG ?= com.annejan.nurdandnew2026
 APP_TITLE ?= NURD AND NEW 2026
-APP_REVISION ?= 3
+APP_REVISION ?= 4
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters
@@ -95,12 +95,12 @@ fullclean: clean
 .PHONY: zip
 zip:
 	$(MAKE) build RELEASE=1
-	rm -rf build/zip && mkdir -p build/zip/nurdnew build/zip/apps/$(APP_SLUG) data/share
-	cp -p data/story/{set.bin,crew.bin,logo.ov,title.ov,music.wav} metadata/README.txt build/zip/nurdnew/
-	cp -p metadata/{metadata.json,icon16.png,icon32.png,icon64.png,LICENSE} build/zip/apps/$(APP_SLUG)/
+	rm -rf build/zip && mkdir -p build/zip/apps/$(APP_SLUG) data/share
+	cp -p data/story/{set.bin,crew.bin,logo.ov,title.ov,music.wav} build/zip/apps/$(APP_SLUG)/
+	cp -p metadata/{metadata.json,icon16.png,icon32.png,icon64.png,LICENSE,README.txt} build/zip/apps/$(APP_SLUG)/
 	cp -p build/$(DEVICE)-release/application.bin build/zip/apps/$(APP_SLUG)/nurdnew.bin
 	rm -f data/share/nurdnew2026.zip
-	cd build/zip && zip -qr9 ../../data/share/nurdnew2026.zip apps nurdnew
+	cd build/zip && zip -qr9 ../../data/share/nurdnew2026.zip apps
 	unzip -tq data/share/nurdnew2026.zip
 
 include port-kit/port-kit.mk

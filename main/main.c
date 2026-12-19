@@ -10,7 +10,7 @@
 // Every frame's render time goes to the SD log, 16 to a line, with a summary
 // at the end.
 //
-// /sd/nurdnew/autorun.txt (debug builds): line 1 "show" or "probe", line 2
+// autorun.txt beside the story's files (debug builds): line 1 "show" or "probe", line 2
 // the seconds. The run then leaves by itself. Without it the story plays
 // once and goes back to the launcher. Esc leaves, the volume keys work.
 
@@ -34,6 +34,7 @@
 #include "render.h"
 #include "stage.h"
 #include "story.h"
+#include "text.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -50,7 +51,16 @@
 static char const TAG[] = "nurdnew";
 
 #define SD_ROOT  "/sd"
-#define DATA_DIR SD_ROOT "/nurdnew"
+// Its files come along with the app: the store puts them in the app's folder.
+// A folder of its own, as version 2.0.0 had it, works too
+#define APP_FILES SD_ROOT "/apps/com.annejan.nurdandnew2026"
+#define OWN_FILES SD_ROOT "/nurdnew"
+static const char* data_dir = OWN_FILES;
+static const char* in_data_dir(const char* name) {  // good until the next call
+    static char path[96];
+    snprintf(path, sizeof(path), "%s/%s", data_dir, name);
+    return path;
+}
 
 static esp_err_t mount_sd_card(void) {
     esp_err_t err = ESP_FAIL;
@@ -169,17 +179,17 @@ static bool load_story(void) {
     }
     static const char* const names[STORY_FILES] = STORY_FILE_NAMES;
     static const int         order[]            = {STORY_LOGO, STORY_TITLE, STORY_SET, STORY_CREW};
-    char                     path[64];
+    char                     path[96];
     for (int i = 0; i < STORY_FILES; i++) {
         struct stat st;
-        snprintf(path, sizeof(path), DATA_DIR "/%s", names[i]);
+        snprintf(path, sizeof(path), "%s/%s", data_dir, names[i]);
         if (stat(path, &st) == 0) load_all += (size_t)st.st_size;
     }
     reading = load_progress;
     for (int o = 0; o < STORY_FILES; o++) {
         const int i    = order[o];
         size_t    size = 0;
-        snprintf(path, sizeof(path), DATA_DIR "/%s", names[i]);
+        snprintf(path, sizeof(path), "%s/%s", data_dir, names[i]);
         const int64_t t0   = esp_timer_get_time();
         uint8_t*      data = read_blob(path, &size);
         const int     r    = data != NULL ? story_load(i, data, size) : -1;
@@ -197,17 +207,19 @@ static bool load_story(void) {
 }
 
 #ifndef NURDNEW_RELEASE
-// /sd/nurdnew/autorun.txt: line 1 what to run, line 2 the seconds.
+// autorun.txt beside the files of the story: line 1 what to run, line 2 the seconds.
 static bool autorun_read(char* what, size_t size, unsigned* seconds) {
-    FILE* f = fopen(DATA_DIR "/autorun.txt", "r");
+    FILE* f = fopen(in_data_dir("autorun.txt"), "r");
     if (f == NULL) return false;
     char line[32] = "";
     bool ok       = fgets(what, size, f) != NULL;
     if (ok) what[strcspn(what, "\r\n")] = '\0';
     if (!ok || fgets(line, sizeof(line), f) == NULL || sscanf(line, "%u", seconds) != 1) *seconds = 0;
     fclose(f);
-    remove(DATA_DIR "/autorun-done.txt");
-    rename(DATA_DIR "/autorun.txt", DATA_DIR "/autorun-done.txt");  // before the run: no crash loop
+    char done[96], now[96];
+    strcpy(done, in_data_dir("autorun-done.txt")), strcpy(now, in_data_dir("autorun.txt"));
+    remove(done);
+    rename(now, done);  // before the run: no crash loop
     if (ok) ESP_LOGI(TAG, "AUTORUN start: %s, %u s", what, *seconds);
     return ok && what[0] != '\0';
 }
@@ -370,6 +382,20 @@ static int launcher_volume(void) {
     return v;
 }
 
+// For a moment after a volume key: how loud it is, at the top of the picture
+static void show_volume(uint16_t* pic, int percent) {
+    int  w, h;
+    char s[24];
+    story_size(pic, &w, &h);
+    snprintf(s, sizeof(s), "Volume %d%%", percent);
+    const int tall = font_small.height, wide = 112, x0 = (w - wide) / 2, full = wide - 12;
+    for (int y = 2; y < tall + 12; y++)
+        for (int x = x0; x < x0 + wide; x++) pic[y * w + x] = 0x0843;
+    text_draw_into(pic, w, h, &font_small, s, (w - text_width(&font_small, s)) / 2, 4, 0xFFBB, 256);
+    for (int y = tall + 5; y < tall + 9; y++)
+        for (int x = 0; x < full; x++) pic[y * w + x0 + 6 + x] = x < full * percent / 100 ? 0xFE67 : 0x39E9;
+}
+
 // The music's reader: keeps the ring of file blocks full, from the card
 static void music_task(void* arg) {
     (void)arg;
@@ -487,8 +513,12 @@ void app_main(void) {
 
     const bool have_card = mount_sd_card() == ESP_OK;
     if (have_card) {
-        mkdir(DATA_DIR, 0777);
-        tpk_sdlog_start(DATA_DIR "/log.txt", DATA_DIR "/log.old.txt");
+        struct stat st;
+        static char log[96], old[96];
+        if (stat(APP_FILES "/set.bin", &st) == 0) data_dir = APP_FILES;
+        else mkdir(OWN_FILES, 0777);
+        strcpy(log, in_data_dir("log.txt")), strcpy(old, in_data_dir("log.old.txt"));
+        tpk_sdlog_start(log, old);
     }
 
     const esp_app_desc_t* app = esp_app_get_description();
@@ -548,7 +578,7 @@ void app_main(void) {
     } else {
         ESP_LOGW(TAG, "No render task on core 1: one core draws");
     }
-    if (music_open(DATA_DIR "/music.wav", TPK_AUDIO_SAMPLE_RATE)) {
+    if (music_open(in_data_dir("music.wav"), TPK_AUDIO_SAMPLE_RATE)) {
         while (music_pump()) {
         }
         if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(music_fill) == ESP_OK) {
@@ -590,7 +620,7 @@ void app_main(void) {
     phase_t       phase;
     const int64_t start_us = esp_timer_get_time();
     uint32_t      now_ms = 0, encore_ms = 0, key_ms = 0;  // the encore runs on its own clock, from encore_ms on
-    int64_t       encore_us = 0;
+    int64_t       encore_us = 0, volume_us = 0;
     phase_begin(&phase);
     unsigned frame = 0;
 
@@ -609,6 +639,7 @@ void app_main(void) {
                 int        v  = tpk_audio_get_volume() + (up ? 10 : -10);
                 v             = v < 0 ? 0 : v > 100 ? 100 : v;
                 tpk_audio_set_volume(v);
+                volume_us = esp_timer_get_time();
                 ESP_LOGI(TAG, "Volume %d", v);
             }
             if (event.type == INPUT_EVENT_TYPE_NAVIGATION && event.args_navigation.state &&
@@ -654,6 +685,7 @@ void app_main(void) {
         }
         story_render(pic, t_ms);
         story_leds(t_ms, leds_rgb);
+        if (volume_us && t0 - volume_us < 1500000) show_volume(pic, tpk_audio_get_volume());
         ov_frame_t* ov = ppa_overlay_frame(pic);
         if (ov != NULL) {
             ov->count = 0;

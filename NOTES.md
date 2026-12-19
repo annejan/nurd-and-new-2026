@@ -277,6 +277,10 @@ music sessions use; see `~/Projects/music/code/renders/ace/ponycamp_story/run.sh
   meter's "after"), the mirrored actors about 1 ms, the lights in the panes
   the rest. A mirrored actor is drawn by the same loops into a small second
   picture that is open only where a pane shows (`draw_glass`, `src/stage.c`).
+- From 2.1.0 on the files come along in the app's folder,
+  `/sd/apps/com.annejan.nurdandnew2026/`: the store's `assets`. `/sd/nurdnew/`
+  still works when that folder has no `set.bin`. An update from the store
+  deletes the app's folder first.
 - AppFS: 32 pages of 64K free (the broker, earlier that day). The badge server
   has `fs_mkdir` from 0.8.8.
 

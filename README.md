@@ -57,9 +57,10 @@ The video:
 The data is not in this repository. Download
 [nurdnew2026.zip](https://annejan.com/media/nurdnew2026.zip) (11 MB):
 
-- The badge: unzip it in the root of the SD card. That makes `/sd/nurdnew/`
-  and, with the app and its icons, `/sd/apps/com.annejan.nurdandnew2026/`.
-- The desktop: put the files of its `nurdnew/` in `data/story/`.
+- The badge: install the app from the store, its data comes along. Or unzip the
+  download in the root of the SD card: all is in `/sd/apps/com.annejan.nurdandnew2026/`.
+- The desktop: put its `set.bin`, `crew.bin`, `logo.ov`, `title.ov` and
+  `music.wav` in `data/story/`.
 
 Or make it yourself, in `data/story/`:
 
