@@ -1134,7 +1134,7 @@ static int all_glints(void) {
     for (int i = stars_from; i < np; i += step) {
         const render_particle_t* p = &parts[i];
         if (p->pos[1] < 9) continue;
-        glint_at(p->pos[0], 1.7f + (p->pos[1] - 18) * 0.24f, fabsf(p->pos[2]), p->size * 1.1f, p->colour, p->strength * (0.9f / 256));
+        glint_at(p->pos[0], 1.7f + (p->pos[1] - 18) * 0.24f, fabsf(p->pos[2]), p->size * 1.1f, p->colour, p->strength * (0.9f / 256) * N.fade);
     }
     glint_at(lamp[0], 2.4f, 2 * P_GLASS_Z - lamp[2], 0.45f, rgbf(0.85f, 0.90f, 1), (t < T_LIGHT || t > T_SPACE ? 0.30f : 0.0f) * N.fade);
     if (t > T_LIGHT && t < T_DOOR + 1) {  // a light in the curtain: somebody comes. Many soft ones: one alone is a ball
@@ -1156,7 +1156,7 @@ static void     windows(stage_glass_t* g, const stage_tex_t* tex, float strength
         const int    c = i & 3;
         pane_v[i][0] = q[c == 1 || c == 2], pane_v[i][1] = q[2 + (c >> 1)], pane_v[i][2] = P_GLASS_Z, pane_q[i] = (uint16_t)i;
     }
-    *g = (stage_glass_t){.z = P_GLASS_Z, .strength = strength, .sheen = 0.20f, .glints = glint, .nglints = all_glints};
+    *g = (stage_glass_t){.z = P_GLASS_Z, .strength = strength, .sheen = 0.20f * N.fade, .glints = glint, .nglints = all_glints};
     g->panes = (stage_chunk_t){.verts = pane_v[0], .quads = pane_q, .nv = (uint16_t)(n * 4), .nq = (uint16_t)n, .tex = tex, .density = 1, .mode = STAGE_GLASS, .two_sided = 1};
     for (int i = 0; i < nhere; i++)
         if (who_here[i] < PEOPLE && here[i]->pos[2] < P_GLASS_Z) g->mirrors |= 1u << i;
