@@ -3,7 +3,8 @@
   "description": "The invitation to NURD AND NEW 2026 - the new years week of NURDspace in Wageningen (28 December - 3 January). A 3D story with a song and fireworks. Install to the SD card. Press keys at the end!",
   "repository_url": "https://github.com/annejan/nurd-and-new-2026",
   "categories": [
-    "demos"
+    "demo",
+    "event_related"
   ],
   "version": "2.1.0",
   "icon": {
