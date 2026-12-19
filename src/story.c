@@ -787,19 +787,19 @@ static const shot_t shots[] = {
     {B(60), who_crowd_count, KEYS(K(0, 0.7f, 1.4f, -1.0f, 2.1f, 2.3f, -4.6f, 0.85f), K(1, 1.1f, 1.4f, -1.2f, 2.2f, 2.3f, -4.6f, 0.85f)), L_STREET_COUNT, 0},
     {B(61), who_crowd_count, KEYS(K(0, 1.0f, 1.3f, -1.2f, 0.7f, 2.2f, -4.6f, 0.95f), K(1, 1.0f, 1.3f, -1.9f, 0.8f, 2.2f, -4.6f, 0.95f)), L_STREET_COUNT, 0},
     // ---- midnight
-    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.4f, 2.4f, 5.4f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, 0},
-    {B(64), who_midnight, KEYS(K(0, 0.1f, 1.35f, -1.0f, 0.7f, 2.1f, -4.6f, 0.85f), K(1, 0.6f, 1.35f, -1.2f, 0.8f, 2.2f, -4.6f, 0.85f)), L_FIRE, 0},
-    {B(65), who_midnight, KEYS(K(0, 0.4f, 0.7f, -7.2f, 2.2f, 4.2f, 0, 0.85f), K(1, 1.7f, 0.8f, -7.4f, 2.6f, 5.0f, 0, 0.85f)), L_FIRE, 0},
-    {B(67.5f), who_board, KEYS(K(0, 2.6f, 1.25f, -5.7f, 2.3f, 1.25f, -1.9f, 1.15f), K(1, 2.3f, 1.15f, -4.9f, 2.3f, 1.2f, -1.9f, 1.15f)), L_FIRE, 0},
-    {B(69.5f), who_midnight, KEYS(K(0, 4.6f, 1.3f, -9.6f, 3.2f, 5.2f, 0, 0.88f), K(1, 4.0f, 1.2f, -9.9f, 2.8f, 6.0f, 0, 0.85f)), L_FIRE, 0},
+    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.4f, 2.4f, 5.4f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, SMALL},
+    {B(64), who_midnight, KEYS(K(0, 0.1f, 1.35f, -1.0f, 0.7f, 2.1f, -4.6f, 0.85f), K(1, 0.6f, 1.35f, -1.2f, 0.8f, 2.2f, -4.6f, 0.85f)), L_FIRE, SMALL},
+    {B(65), who_midnight, KEYS(K(0, 0.4f, 0.7f, -7.2f, 2.2f, 4.2f, 0, 0.85f), K(1, 1.7f, 0.8f, -7.4f, 2.6f, 5.0f, 0, 0.85f)), L_FIRE, SMALL},
+    {B(67.5f), who_board, KEYS(K(0, 2.6f, 1.25f, -5.7f, 2.3f, 1.25f, -1.9f, 1.15f), K(1, 2.3f, 1.15f, -4.9f, 2.3f, 1.2f, -1.9f, 1.15f)), L_FIRE, SMALL},
+    {B(69.5f), who_midnight, KEYS(K(0, 4.6f, 1.3f, -9.6f, 3.2f, 5.2f, 0, 0.88f), K(1, 4.0f, 1.2f, -9.9f, 2.8f, 6.0f, 0, 0.85f)), L_FIRE, SMALL},
     // ---- the largest
-    {T_DROP2, who_street_dance_south, KEYS(K(0, 4.2f, 0.7f, -9.2f, 2.1f, 5.2f, -1.0f, 0.78f), K(1, 2.6f, 0.6f, -9.0f, 1.9f, 5.2f, -1.0f, 0.78f)), L_FIRE, 0},
-    {B(72.5f), who_street_dance, KEYS(K(0, 5.3f, 1.2f, -1.5f, 3.6f, 2.0f, -4.6f, 0.85f), K(1, 4.6f, 1.2f, -1.3f, 3.4f, 2.1f, -4.6f, 0.85f)), L_FIRE, 0},
-    {B(73.5f) - BEAT, who_street_dance_south, KEYS(K(0, -0.4f, 0.6f, -7.9f, 1.9f, 4.6f, -1.0f, 0.8f), K(1, 1.0f, 0.6f, -8.2f, 2.3f, 4.8f, -1.0f, 0.8f)), L_FIRE, 0},
-    {B(75) - BEAT, who_street_dance, KEYS(K(0, -1.0f, 1.3f, -10.2f, -1.0f, 6.4f, 0, 0.82f), K(1, -1.0f, 1.3f, -9.7f, -1.0f, 6.6f, 0, 0.82f)), L_FIRE, 0},
-    {B(76), who_street_dance, KEYS(K(0, 3.4f, 1.2f, -10.2f, 3.4f, 6.4f, 0, 0.82f), K(1, 4.0f, 1.2f, -10.0f, 4.0f, 6.4f, 0, 0.82f)), L_FIRE, 0},
-    {B(77.25f), who_street_dance_south, KEYS(K(0, 2.7f, 1.4f, -7.0f, 1.9f, 1.6f, -3.6f, 0.95f), K(1, 2.3f, 1.3f, -7.2f, 1.8f, 1.7f, -3.6f, 0.95f)), L_FIRE, 0},
-    {B(78), who_street_dance, KEYS(K(0, 2.0f, 1.0f, -9.6f, 2.0f, 6.2f, 0, 0.74f), K(1, 2.0f, 2.2f, -10.4f, 2.0f, 6.0f, 0, 0.74f)), L_FIRE, 0},
+    {T_DROP2, who_street_dance_south, KEYS(K(0, 4.2f, 0.7f, -9.2f, 2.1f, 5.2f, -1.0f, 0.78f), K(1, 2.6f, 0.6f, -9.0f, 1.9f, 5.2f, -1.0f, 0.78f)), L_FIRE, SMALL},
+    {B(72.5f), who_street_dance, KEYS(K(0, 5.3f, 1.2f, -1.5f, 3.6f, 2.0f, -4.6f, 0.85f), K(1, 4.6f, 1.2f, -1.3f, 3.4f, 2.1f, -4.6f, 0.85f)), L_FIRE, SMALL},
+    {B(73.5f) - BEAT, who_street_dance_south, KEYS(K(0, -0.4f, 0.6f, -7.9f, 1.9f, 4.6f, -1.0f, 0.8f), K(1, 1.0f, 0.6f, -8.2f, 2.3f, 4.8f, -1.0f, 0.8f)), L_FIRE, SMALL},
+    {B(75) - BEAT, who_street_dance, KEYS(K(0, -1.0f, 1.3f, -10.2f, -1.0f, 6.4f, 0, 0.82f), K(1, -1.0f, 1.3f, -9.7f, -1.0f, 6.6f, 0, 0.82f)), L_FIRE, SMALL},
+    {B(76), who_street_dance, KEYS(K(0, 3.4f, 1.2f, -10.2f, 3.4f, 6.4f, 0, 0.82f), K(1, 4.0f, 1.2f, -10.0f, 4.0f, 6.4f, 0, 0.82f)), L_FIRE, SMALL},
+    {B(77.25f), who_street_dance_south, KEYS(K(0, 2.7f, 1.4f, -7.0f, 1.9f, 1.6f, -3.6f, 0.95f), K(1, 2.3f, 1.3f, -7.2f, 1.8f, 1.7f, -3.6f, 0.95f)), L_FIRE, SMALL},
+    {B(78), who_street_dance, KEYS(K(0, 2.0f, 1.0f, -9.6f, 2.0f, 6.2f, 0, 0.74f), K(1, 2.0f, 2.2f, -10.4f, 2.0f, 6.0f, 0, 0.74f)), L_FIRE, SMALL},
     // ---- the first days of the year
     {B(79), who_after, KEYS(K(0, 2.6f, 1.5f, -8.2f, 2.4f, 4.2f, 0, 0.95f), K(1, 2.8f, 1.6f, -8.9f, 2.4f, 4.2f, 0, 0.95f)), L_AFTER, 0},
     {B(80.5f), who_new_year, KEYS(K(0, -3.95f, 1.45f, 2.85f, -2.9f, 0.6f, 0.9f, 1.15f), K(1, -3.85f, 1.45f, 2.8f, -2.9f, 0.6f, 0.9f, 1.15f)), L_SLEEP, 0},
@@ -810,7 +810,7 @@ static const shot_t shots[] = {
     {T_CARD, who_card, KEYS(K(0, 4.85f, 1.45f, -3.85f, 2.0f, 1.70f, -1.5f, 0.88f), K(1, 4.55f, 1.45f, -3.35f, 1.95f, 1.70f, -1.4f, 0.86f)), L_CARD, STEADY},
 };
 // After the film, on the badge: the sky is the keyboard's
-static const shot_t encore = {0, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.2f, 2.4f, 5.8f, 0, 0.86f)), L_FIRE, 0};
+static const shot_t encore = {0, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.2f, 2.4f, 5.8f, 0, 0.86f)), L_FIRE, SMALL};
 #define SHOTS ((int)(sizeof(shots) / sizeof(shots[0])))
 
 // Between keys: a smooth line through all of them
