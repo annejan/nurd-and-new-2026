@@ -396,3 +396,18 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
 - An overlay picture that stands one pixel over the panel's edge is left out
   by `ppa_overlay.c`, without a word. Let the desktop build warn. Source:
   `desktop/story.c`. Badge: no. Belongs: the overlay's notes.
+- The PC bench as a budget: the ratio to the badge is the project's own, not a
+  constant. PonyCamp's story: 0.77 ms on the desktop, 32.6 on the badge, 42
+  times. This one: 0.41 and 28.55, 70 times; 0.46 and 33.9 with all of
+  version 2, 74 times. Measure it once on the badge, then use it. Source: the
+  probes of 2026-12-19. Badge: yes. Belongs: diagnostics.md.
+- A wet street as a pass over the finished picture (`wet_street`,
+  `src/stage.c`): 1.5 ms a core at 400x240, 0.9 at 320x192. Where the ground
+  is seen comes from the depth: it is the plane y = 0. Source: the probe of
+  version 2. Badge: yes. Belongs: display.md.
+- The near plane's corners: a flying camera 0.25 m before the near plane and
+  90 degrees wide sees through a wall at 0.32 m. 0.43 m off is enough. Source:
+  `air[]`, `src/story.c`. Badge: played. Belongs: display.md.
+- A store app that brings its data: the files come to the app's own folder, so
+  look there first. Test that layout before the pull request. Source: 2.1.0.
+  Badge: yes. Belongs: packaging.md.
