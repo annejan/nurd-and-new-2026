@@ -868,7 +868,7 @@ void app_main(void) {
                 if (code == BSP_INPUT_SCANCODE_F && arcade_active()) {
                     if (!arcade_typing()) arcade_stop();  // an F among the three letters is a letter
                 } else if (code == BSP_INPUT_SCANCODE_E && story_at_arcade()) {
-                    arcade_start(), game_ms = 0;
+                    arcade_start(), game_ms = 0, steered_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "Plays the arcade machine");
                 } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0) {
                     story_fly(!story_flying(), (uint32_t)(esp_timer_get_time() / 1000));
@@ -907,10 +907,11 @@ void app_main(void) {
         const int64_t  t0   = esp_timer_get_time();
         if (story_flying() && arcade_active()) {
             if (game_step((uint32_t)(t0 / 1000))) steered_us = t0;
+            else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // nobody plays for five minutes
         } else if (story_flying()) {
             bool land = false;
             game_ms = 0;
-            if (fly_step((uint32_t)(t0 / 1000), &land)) steered_us = t0;
+            if (fly_step((uint32_t)(t0 / 1000), &land) || arcade_active()) steered_us = t0;  // a click or A at the machine plays
             if (land) story_fly(0, 0);
             else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // five minutes and nobody steers
         }
