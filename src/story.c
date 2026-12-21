@@ -967,9 +967,12 @@ static const shot_t shots[] = {
     {B(58), who_out, KEYS(K(0, 5.0f, 1.5f, -2.4f, 3.75f, 1.65f, 0.4f, 1.0f), K(1, 5.2f, 1.5f, -2.8f, 3.75f, 1.65f, 0.2f, 1.0f)), L_STREET_COUNT, 0},
     {B(59), who_out, KEYS(K(0, 8.2f, 1.5f, -4.3f, 3.2f, 2.4f, -1.6f, 1.05f), K(1, 8.4f, 1.5f, -4.7f, 3.0f, 2.4f, -1.8f, 1.05f)), L_STREET_COUNT, 0},
     {B(60), who_crowd_count, KEYS(K(0, 0.7f, 1.4f, -1.0f, 2.1f, 2.3f, -4.6f, 0.85f), K(1, 1.1f, 1.4f, -1.2f, 2.2f, 2.3f, -4.6f, 0.85f)), L_STREET_COUNT, 0},
-    {B(61), who_crowd_count, KEYS(K(0, 1.0f, 1.3f, -1.2f, 0.7f, 2.2f, -4.6f, 0.95f), K(1, 1.0f, 1.3f, -1.9f, 0.8f, 2.2f, -4.6f, 0.95f)), L_STREET_COUNT, 0},
+    // "two, one": close to the one with the bubbly, low, the roof and the sky over his shoulder. One line on to
+    // a beat after midnight (the same speed in both rows): the cork and the foam, and the first burst over the roof
+    {B(61), who_crowd_count, KEYS(K(0, 6.7f, 0.78f, -5.0f, 3.2f, 3.05f, -3.0f, 0.85f), K(1, 6.305f, 0.748f, -4.605f, 3.2f, 3.105f, -3.0f, 0.85f)), L_STREET_COUNT, SMALL},
     // ---- midnight
-    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.4f, 2.4f, 5.4f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, SMALL},
+    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 6.305f, 0.748f, -4.605f, 3.2f, 3.105f, -3.0f, 0.85f), K(1, 6.2f, 0.74f, -4.5f, 3.2f, 3.12f, -3.0f, 0.85f)), L_FIRE, SMALL},
+    {T_MIDNIGHT + BEAT, who_midnight, KEYS(K(0, 2.4f, 1.287f, -10.27f, 2.4f, 5.426f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, SMALL},  // from behind, all of the sky
     {B(64), who_midnight, KEYS(K(0, 0.1f, 1.35f, -1.0f, 0.7f, 2.1f, -4.6f, 0.85f), K(1, 0.6f, 1.35f, -1.2f, 0.8f, 2.2f, -4.6f, 0.85f)), L_FIRE, SMALL},
     {B(65), who_midnight, KEYS(K(0, 0.4f, 0.7f, -7.2f, 2.2f, 4.2f, 0, 0.85f), K(1, 1.7f, 0.8f, -7.4f, 2.6f, 5.0f, 0, 0.85f)), L_FIRE, SMALL},
     {B(67.5f), who_board, KEYS(K(0, 2.6f, 1.25f, -5.7f, 2.3f, 1.25f, -1.9f, 1.15f), K(1, 2.3f, 1.15f, -4.9f, 2.3f, 1.2f, -1.9f, 1.15f)), L_FIRE, SMALL},
@@ -2012,7 +2015,7 @@ static void make_words(void) {
     make(W_PRESENTS, &font_small_hi, "NURDspace presents", 6);
     make(W_2026, &font_big_hi, "2026", 8);
     make(W_STARTS, &font_small_hi, "The new year starts at NURDspace", 6);
-    make(W_2027, &font_huge_hi, "2027", 12);
+    make(W_2027, &font_big_hi, "2027", 8);  // low, over the roof: the first burst over it is seen
     make(W_DOTS, &font_big_hi, "...", 8);
     make(W_TOK, &font_big_hi, "TOK", 8);
     make_shade();
@@ -2124,7 +2127,7 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
         static const int16_t at[10] = {-1, -1, 560, 560, 60, 60, -1, -1, -1, -1};  // beside the door and the house
         if (n < 10) show(f, W_COUNT10 + n, at[n], 28, 1 - smooth(0.86f, 1.0f, u - n), hot[n]);
     }
-    show(f, W_2027, -1, 28, smooth(T_MIDNIGHT - 0.02f, T_MIDNIGHT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // the blow after "one"; then the sky is free
+    show(f, W_2027, -1, 296, smooth(T_MIDNIGHT - 0.02f, T_MIDNIGHT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // the blow after "one", under the sky
     if (t < T_CARD) return;
     // the card: what and where at once, the rest after the last line is sung
     const float later = smooth(T_CARD + 1.1f, T_CARD + 1.7f, t) * end;
