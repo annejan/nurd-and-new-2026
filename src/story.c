@@ -1436,8 +1436,9 @@ static int all_sparks(void) {
     }
     // the fireworks last: there can be more of them than the stage shows
     if (play.on && play.by_itself) {  // the party after midnight: a rocket every few beats, more on the beat
-        const float now = (N.t_ms_encore - play.start) / 1000.0f, at = (int32_t)(party_ms - play.start) / 1000.0f;
-        if (now - at - play.rockets * 1.1f > 2) play.rockets = (int)((now - at) / 1.1f);  // back from the flight: not all that were missed at once
+        const float now = (N.t_ms_encore - play.start) / 1000.0f, at = (int32_t)(party_ms - play.start) / 1000.0f, behind = now - at - play.rockets * 1.1f;
+        // back from the flight: not all that were missed at once; nor a long wait when a landing in the encore set the clock back
+        if (behind > 2 || behind < -2) play.rockets = now > at ? (int)((now - at) / 1.1f) : 0;
         while (now > at + play.rockets * 1.1f) rocket(at + play.rockets * 1.1f, "qpwoeirutyalskdj z mnbvc"[(play.rockets * 5) % 24]), play.rockets++;
     }
     const int mine = np;
