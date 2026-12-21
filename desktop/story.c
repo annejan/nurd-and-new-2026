@@ -11,11 +11,15 @@
 //   story --video FPS [--from T] [--to T]   raw RGB 800x480 to stdout, for ffmpeg
 //   story --bench [--fps F] [--from T] [--to T]   times it, every 200 ms or F a second
 //   story --size                       where the picture is drawn smaller
+//   story --sfx-wav out.wav [--from T] [--to T]   the effects alone, 44100 Hz stereo, as the film steps at 50 a second
+//   story --mix-wav out.wav [--from T] [--to T]   music and effects, mixed as the badge does
+//         (both: --keys and --fly as for --shot, --party: its rockets after the film)
 //
 // T, FROM, TO, STEP: seconds. --large, --small: all at one size. --bare: without
 // the words. STORY_LOOK=x,y,z,ax,ay,az[,focal]: a camera by hand.
 
 #include <SDL2/SDL.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -28,6 +32,7 @@
 #include "meter.h"
 #include "music.h"
 #include "overlay.h"
+#include "sfx_mix.h"
 #include "stage.h"
 #include "story.h"
 
@@ -49,6 +54,7 @@ static uint8_t* read_file(const char* path, size_t* size) {
 static void audio_cb(void* ud, Uint8* stream, int len) {
     (void)ud;
     music_fill((int16_t*)stream, len / 4);
+    sfx_mix((int16_t*)stream, len / 4);
 }
 static void* music_reader(void* arg) {
     (void)arg;
@@ -206,6 +212,63 @@ static void bench(float from, float to, float step) {
             printf("  %-16s %7.3f %7.3f ms\n", meter_name[i], meter_us(meter_of(0, i)->cycles) / 3000.0 / n, meter_us(meter_of(1, i)->cycles) / 3000.0 / n);
 }
 
+// --sfx-wav, --mix-wav: the sound of the film, stepped at 50 pictures a second
+// and mixed offline, so that the same film gives the same file. With music: as
+// on the badge; without: the effects alone, for ffmpeg to mix with music.flac
+static void put32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
+}
+static int write_wav(const char* path, int with_music, float from, float to, const char* keys, const char* flight, int party) {
+    enum { RATE = 44100, STEP = RATE / 50 };
+    FILE* f = fopen(path, "wb");
+    if (f == NULL || sfx_init(RATE) != 0) return fprintf(stderr, "%s: cannot write it\n", path), 1;
+    if (with_music && !music_open("data/story/music.wav", RATE)) return fprintf(stderr, "no music: %s\n", music_error()), 1;
+    static int16_t buf[STEP * 2];
+    while (with_music && music_ms() < (uint32_t)(from * 1000)) {  // to where it starts
+        while (music_pump()) {
+        }
+        music_fill(buf, STEP);
+    }
+    uint8_t h[44] = "RIFF____WAVEfmt ";
+    put32(h + 16, 16), put32(h + 20, 1 | 2 << 16), put32(h + 24, RATE), put32(h + 28, RATE * 4), put32(h + 32, 4 | 16 << 16), memcpy(h + 36, "data", 4);
+    fwrite(h, 1, 44, f);
+    uint64_t us = 0, worst = 0, second = 0;
+    int32_t  peak = 0, n = 0, clipped = 0;
+    uint32_t ms = (uint32_t)(from * 1000 + 0.5f), fly_ms = 0, partied = 0;
+    if (flight) story_fly(1, fly_ms = ms);
+    for (; ms < (uint32_t)(to * 1000 + 0.5f); ms += 20, n++) {
+        press(keys, ms / 1000.0f);
+        if (party && !partied && ms >= story_length_ms()) story_party(ms), partied = 1;
+        if (flight) {  // a letter for each 0.1 s, as --fly
+            const char c = flight[(ms - fly_ms) / 100 % strlen(flight)];
+            story_fly_move(ms, (c == 'w') - (c == 's'), (c == 'd') - (c == 'a'), (c == ' ') - (c == 'c'), (c == 'r') - (c == 'l'), (c == 'u') - (c == 'n'));
+        }
+        story_render(fb, ms);
+        if (with_music) {
+            while (music_pump()) {
+            }
+            music_fill(buf, STEP);
+        } else memset(buf, 0, sizeof(buf));
+        const uint64_t a = clock_us();
+        sfx_mix(buf, STEP);
+        const uint64_t b = clock_us() - a;
+        us += b, second += b;
+        if (n % 50 == 49) worst = second > worst ? second : worst, second = 0;
+        for (int i = 0; i < STEP * 2; i++) {
+            const int32_t v = abs(buf[i]);
+            peak = v > peak ? v : peak, clipped += v >= 32767;
+        }
+        fwrite(buf, 2, STEP * 2, f);
+    }
+    const uint32_t bytes = (uint32_t)n * STEP * 4;
+    fseek(f, 4, SEEK_SET), put32(h, 36 + bytes), fwrite(h, 1, 4, f);
+    fseek(f, 40, SEEK_SET), put32(h, bytes), fwrite(h, 1, 4, f);
+    fclose(f);
+    printf("SOUND %s: %.2f s, peak %d (%.2f dBFS), %d samples at full scale, at most %d voices, %u dropped; the mix %.1f us a second of sound, worst second %.1f us\n", path, n / 50.0, peak,
+           20 * log10(peak / 32768.0 + 1e-9), clipped, sfx_most(), (unsigned)sfx_dropped(), us / (n / 50.0), (double)worst);
+    return 0;
+}
+
 // --party: full screen, for the screen behind the bar. The film, then the
 // party with rockets by themselves and from the keys, and again. On New Year's
 // Eve the film's countdown ends at the real midnight, by this computer's clock
@@ -294,7 +357,8 @@ int main(int argc, char** argv) {
     const char *keys = NULL, *flight = NULL;
     int         party = 0;
     double      nye_in = 0;
-    const char *shot = NULL, *dir = NULL;
+    const char *shot = NULL, *dir = NULL, *wav = NULL;
+    int         wav_music = 0;
     float       at = 0, from = 0, to = 0, step = 1, fps = 0, bench_fps = 5;
     int         do_bench = 0, sizes = 0;
     for (int i = 1; i < argc; i++) {
@@ -307,6 +371,8 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--video") == 0 && more) fps = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--fps") == 0 && more) bench_fps = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--bench") == 0) do_bench = 1;
+        else if (strcmp(argv[i], "--sfx-wav") == 0 && more) wav = argv[++i], wav_music = 0;
+        else if (strcmp(argv[i], "--mix-wav") == 0 && more) wav = argv[++i], wav_music = 1;
         else if (strcmp(argv[i], "--size") == 0) sizes = 1;
         else if (strcmp(argv[i], "--mute") == 0) mute = 1;
         else if (strcmp(argv[i], "--bare") == 0) bare = 1;
@@ -389,6 +455,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (wav != NULL) return write_wav(wav, wav_music, from, to, keys, flight, party);
+    sfx_init(44100);
     if (party) return party_loop(nye_in);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) return 1;
     SDL_Window*   win = SDL_CreateWindow("NURD AND NEW 2026", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, OV_W, OV_H, 0);

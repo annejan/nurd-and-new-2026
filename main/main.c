@@ -40,6 +40,7 @@
 #include "music.h"
 #include "ppa_overlay.h"
 #include "render.h"
+#include "sfx_mix.h"
 #include "stage.h"
 #include "story.h"
 #include "text.h"
@@ -84,6 +85,7 @@ static esp_err_t mount_sd_card(void) {
 }
 
 static bool audio_on;
+static uint32_t sfx_us, sfx_frames, sfx_worst_us, sfx_second_us, sfx_second_frames;  // what the sound effects cost (fill_or_silence)
 
 // The six LEDs, 25 times a second from a task of its own: they hang on a slow
 // bus, which a picture must not wait for
@@ -368,6 +370,9 @@ static void phase_end(phase_t* p) {
     ppa_overlay_take_stats(&us, &items, &failed);
     const uint32_t shown = d.presented - p->display0.presented;
     ESP_LOGI(TAG, "BENCH music: %lu ms played, %lu underruns", (unsigned long)music_ms(), (unsigned long)music_underruns());
+    ESP_LOGI(TAG, "BENCH sfx: %.1f us a second of sound (%.2f %% of a core), worst second %lu us; at most %d voices, %lu dropped",
+             sfx_frames ? sfx_us * (double)TPK_AUDIO_SAMPLE_RATE / sfx_frames : 0.0, sfx_frames ? sfx_us * (double)TPK_AUDIO_SAMPLE_RATE / sfx_frames / 1e4 : 0.0,
+             (unsigned long)sfx_worst_us, sfx_most(), (unsigned long)sfx_dropped());
     ESP_LOGI(TAG, "BENCH panel: %lu shown = %.1f fps, %lu replaced; overlay %.2f ms a shown frame, %lu items, %lu PPA failures",
              (unsigned long)shown, shown / secs, (unsigned long)(d.replaced - p->display0.replaced),
              shown ? us / 1000.0f / shown : 0.0f, (unsigned long)items, (unsigned long)failed);
@@ -465,8 +470,17 @@ static void          music_task(void* arg);
 static void          fill_or_silence(int16_t* samples, int frames) {
     if (music_ready) music_fill(samples, frames);
     else memset(samples, 0, (size_t)frames * 4);
+    const int64_t t0 = esp_timer_get_time();
+    sfx_mix(samples, frames);  // the effects over it (src/sfx.c)
+    const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+    sfx_us += us, sfx_frames += (uint32_t)frames, sfx_second_us += us, sfx_second_frames += (uint32_t)frames;
+    if (sfx_second_frames >= TPK_AUDIO_SAMPLE_RATE) {
+        if (sfx_second_us > sfx_worst_us) sfx_worst_us = sfx_second_us;
+        sfx_second_us = sfx_second_frames = 0;
+    }
 }
 static void begin_sound(void) {
+    if (sfx_init(TPK_AUDIO_SAMPLE_RATE) != 0) ESP_LOGW(TAG, "No sound effects: no memory");
     if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(fill_or_silence) == ESP_OK) {
         audio_on = true;
         tpk_audio_set_volume(launcher_volume());
