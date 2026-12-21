@@ -24,7 +24,8 @@ Watch it live on the badge: <https://youtu.be/-QjLJ6drFfU>
 - The badge's six LEDs play along: the knocks, the rainbow bar, the countdown,
   the fireworks.
 - The card counts the days that are left. Press keys there: every key is a
-  rocket.
+  rocket. C: carbid. On New Year's Eve start it after 23:30: every badge
+  counts down to the real midnight together.
 - About 29 pictures a second on the badge, with the renderer of the PonyCamp
   demo 2027 (`src/stage.c`): both cores, tiles
   in internal RAM. The picture is 400x240 or 320x192; the PPA scales it to the
