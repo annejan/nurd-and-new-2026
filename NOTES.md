@@ -247,6 +247,38 @@ in a copy.
 - Glass may stand east or west too (`stage_glass_t.across`): the desks' screens
   (the row that faces the eye) and the arcade machine's screen mirror, the
   arcade's only when it is in the picture.
+- Version 3, the night of 2026-12-20 (the human: "make it more awesome",
+  away until 07:30): four critics (film, sound, play, party) reviewed v3 on
+  the PC, a judge made four packages, each built in its own worktree and
+  checked by a second agent, merged without conflicts:
+  - The finale (`v3-finale-v`): the film fires the churn on T_DROP2's
+    downbeat (`T_CARB_FILM`; 8 puffs, 4 s of smoke); midnight is a low
+    close-up beside HOLDER from B(61) to T_MIDNIGHT + BEAT, the pop, the foam
+    and the first burst together, "2027" (font_big_hi, y 296) comes with the
+    cut to the sky; a crane from B(77.25) to B(79), up to y 6.5 on bar 78's
+    three bursts.
+  - New Year's Eve that a key cannot break (`v3-nyebugs-v`): keys in the wait
+    and the film do not start the encore; landing after the film goes to the
+    encore, not to the launcher; a late start plays at once; the party's
+    rockets on a shared 1.1 s grid of the wall clock, so badges in one room
+    fire together; the wait LEDs pulse on the wall-clock second. `--party` on
+    the PC really has the party now. `nye.txt` may be negative (a midnight
+    just past).
+  - Sound that lands (`v3-sound2-v`): the film's bangs on the beat (0 to 15 ms
+    after it, `BANG_ON_BEAT`), the duck only under young near bangs, a cork
+    you hear (5.9 dB over the music), a carbide that rings (three modes), waka
+    and march for the Pac-Man and the invader, three ticks of the dead bell,
+    the door's latch.
+  - Finding the toys (`v3-toys-v`): the card says "C: carbid!", the days line
+    says when to start it on the 31st ("start me at 23:30"), the encore's hint
+    names I, P and C; a "2027" firework in stars on the drop's seventh bar;
+    the arcade's "E: play" from 2 m and its LEDs from 4 m, harder after its
+    top speed, a 2027 banner; the bell close-ups turned east; no black void
+    under the street in the flight.
+- Measured on the badge before the four packages (7c03821, 2026-12-21,
+  unattended, fake midnight 200 s away): the restart, the wait and the film on
+  time, 28.7 fps over 300 s, 0 underruns, `BENCH sfx` 2.03 % of a core, the
+  worst second 66 ms (6.6 %).
 - PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
   (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
