@@ -235,6 +235,42 @@ in a copy.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
   the cast 1.3). Stay under that: `set.bin` at most 21 MB.
 
+## The sound effects (src/sfx.c)
+
+- Made by code, no files: `src/sfx.h` (shared by every feature: `sfx_play(id,
+  delay_ms, gain, pan)`, exactly the same on every branch) and
+  `src/sfx_mix.h` (`sfx_init`, `sfx_mix`, `sfx_play_ex` with a size and a
+  seed, `SFX_KNOCK`). 32 voices; when all are in use the quietest goes. The
+  render side (one producer at a time: the task that calls `story_render`)
+  puts requests in a lock-free ring; the audio callback takes them in at the
+  start of each `sfx_mix` and starts each to the sample. 9.4 KB, in PSRAM on
+  the badge; 64 bytes of internal RAM.
+- Voices add integers into one buffer: the sum does not depend on which slot
+  a sound got, so the same requests give the same file, to the bit. The
+  bangs' low parts are made at an eighth of the rate, rockets and crackle at
+  half, and drawn straight between. The music ducks 32 % under the loudest
+  bangs; a limiter keeps the sum under 30500.
+- The film's sounds come from the burst list and the time (`sounds()`,
+  `src/story.c`): each picture queues what starts from the last picture's
+  time to 120 ms past its own, with the exact delay. A jump in time queues
+  nothing of before it. The camera at the burst's time hears it: pan from
+  where it is in the picture, loudness and delay from the distance, the sky
+  taken four times as far as it looks (`SKY_SCALE`): a bang comes 0.3 to 0.4 s
+  after the flash, those over the houses across the road 0.4 to 0.55 s, the
+  card's 0.7 s. Rockets that go up within 0.25 s of each other: only the
+  largest whistles. The encore's and the flight's rockets: once each
+  (`burst_t.heard`). Indoors in the flight: muffled. The nine TOKs knock.
+- `desktop/story --sfx-wav out.wav` (the effects alone) and `--mix-wav`
+  (music and effects as the badge mixes them): the film stepped at 50 pictures
+  a second, mixed offline; `--keys`, `--fly` and `--party` work with them.
+  Twice the same file, and a render from 100 s on is the same as that span of
+  one from 0. `STORY_SOUNDS=1` prints every sound queued and every burst's
+  flash and bang. `ffmpeg -i video -ss 108 -t 32 -i mix.wav ...` for a clip.
+- Cost: the whole film's effects 105 us a second of sound on this PC (Ryzen AI
+  7 PRO 350), 0.67 ms in the busiest second (129 s); 10 million x86
+  instructions a second there (callgrind), 2.4 million on average. The badge
+  logs its own: `BENCH sfx` (us a second of sound, the worst second).
+
 ## Who owns which file
 
 | Part | Files |
@@ -244,6 +280,7 @@ in a copy.
 | The song | `tools/space/song.py`; `src/story_song.h`; `data/takes/`, `data/story/music.wav`, `music.flac` |
 | The look | `tools/fonts/`, `tools/font2c.py`, `tools/img2ov.py`, `src/font_*.h`, `src/text.c`, `src/text.h`; `data/story/logo.ov`, `title.ov`; `tools/look.py`, `data/look/`; `metadata/icon*.png`; `data/preview/look-*` |
 | The story | `src/story.c`, `story.h`; `desktop/story.c`; `data/preview/story-*` |
+| The sound effects | `src/sfx.c`, `src/sfx_mix.h`; `src/sfx.h` (shared, never changed) |
 | The badge (later) | `main/`, `Makefile`, `metadata/`, `sdkconfigs/` |
 
 `tools/space/places.py`, `src/places.h`, `src/stage.c`, `src/stage.h`,
@@ -424,3 +461,12 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
 - A store app that brings its data: the files come to the app's own folder, so
   look there first. Test that layout before the pull request. Source: 2.1.0.
   Badge: yes. Belongs: packaging.md.
+- Sound that follows a film made of time only: queue each picture what starts
+  in [last picture + lookahead, this picture + lookahead) with its exact delay,
+  mix with integer sums, and reset nothing but on a jump. Then an offline
+  render at a fixed picture rate is the same to the bit twice and from any
+  start. Two traps found by numbers, not ears: envelopes that decay by
+  multiplying go into denormal floats and cost 10 times more (flush them per
+  block), and `fmaxf`, `fminf` and `lrintf` without -ffast-math are calls into
+  libm. Source: `src/sfx.c`, callgrind. Badge: not yet measured (`BENCH sfx`).
+  Belongs: audio.md.

@@ -143,16 +143,16 @@ int sfx_init(uint32_t rate) {
     if (S.v != NULL) return 0;
     char* m = big_alloc(sizeof(req_t) * RING + sizeof(voice_t) * VOICES + sizeof(int32_t) * 2 * (CHUNK + CHUNK / SLOW + 2 + CHUNK / HALF + 2) + sizeof(float) * 2 * CHUNK);
     if (m == NULL) return -1;
-    S.ring = (req_t*)m;
-    S.v    = (voice_t*)(m + sizeof(req_t) * RING);
-    S.acc  = (int32_t*)(m + sizeof(req_t) * RING + sizeof(voice_t) * VOICES);
-    S.slow = S.acc + 2 * CHUNK;
-    S.half = S.slow + 2 * (CHUNK / SLOW + 2);
-    S.mix  = (float*)(S.half + 2 * (CHUNK / HALF + 2));
-    for (int i = 0; i < VOICES; i++) S.v[i].id = -1;
+    voice_t* v = (voice_t*)(m + sizeof(req_t) * RING);
+    S.ring     = (req_t*)m;
+    S.acc      = (int32_t*)(m + sizeof(req_t) * RING + sizeof(voice_t) * VOICES);
+    S.slow     = S.acc + 2 * CHUNK;
+    S.half     = S.slow + 2 * (CHUNK / SLOW + 2);
+    S.mix      = (float*)(S.half + 2 * (CHUNK / HALF + 2));
+    for (int i = 0; i < VOICES; i++) v[i].id = -1;
     S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1;
     S.down = 1 - expf(-CHUNK * S.inv / 0.012f), S.up = 1 - expf(-CHUNK * S.inv / 0.35f), S.back = 1 - expf(-CHUNK * S.inv / 0.25f);
-    __atomic_store_n(&S.v, S.v, __ATOMIC_RELEASE);
+    __atomic_store_n(&S.v, v, __ATOMIC_RELEASE);  // all ready: from here on both sides may use it
     return 0;
 }
 
@@ -240,7 +240,7 @@ static void start(voice_t* v, const req_t* q) {
         }
         default: {  // the arcade: square waves
             chip_t* c = &v->u.c;
-            c->duty = 0.5f, c->env = 0.55f, c->notes = 1, c->rinc = 1;
+            c->duty = 0.5f, c->env = 0.8f, c->notes = 1, c->rinc = 1;
             float hz[4] = {440, 0, 0, 0}, len = 0.15f;
             if (q->id == SFX_JUMP) hz[0] = 260, c->rinc = expf(logf(3.0f) * S.inv / 0.14f), len = 0.16f, c->denv = dec(0.12f);
             else if (q->id == SFX_HIT) hz[0] = 330, c->rinc = expf(logf(70 / 330.0f) * S.inv / 0.22f), len = 0.24f, c->denv = dec(0.12f), c->noise = 0.5f, c->duty = 0.35f;
@@ -411,7 +411,7 @@ static void take(const req_t* q) {
 }
 
 void sfx_mix(int16_t* io, int frames) {
-    if (S.v == NULL) return;
+    if (__atomic_load_n(&S.v, __ATOMIC_ACQUIRE) == NULL) return;
     // what came in since the last time: it starts `delay_ms` from here
     for (uint32_t t = S.tail; t != __atomic_load_n(&S.head, __ATOMIC_ACQUIRE); t++) {
         take(&S.ring[t % RING]);
@@ -489,7 +489,24 @@ void sfx_mix(int16_t* io, int frames) {
         const float part = (float)n / CHUNK;  // about right for a short chunk
         const float d0 = S.duck, d1 = d0 + (duck - d0) * (duck < d0 ? S.down : S.up) * part;
         const float dd = (d1 - d0) / n;
-        float       peak = 0, d = d0;
+        if (S.lim == 1) {  // in integers while the sum stays under the ceiling: the music's level in 2.30
+            const int32_t q0 = (int32_t)(d0 * 1073741824.0f), dq = (int32_t)(dd * 1073741824.0f);
+            int32_t       q = q0, over = 0;
+            for (int i = 0; i < 2 * n; i += 2, q += dq) {
+                const int32_t k = q >> 15, l = S.acc[i] + (o[i] * k >> 15), r = S.acc[i + 1] + (o[i + 1] * k >> 15);
+                over |= l > CEIL || l < -CEIL || r > CEIL || r < -CEIL;
+            }
+            if (!over) {
+                q = q0;
+                for (int i = 0; i < 2 * n; i += 2, q += dq) {
+                    const int32_t k = q >> 15;
+                    o[i] = (int16_t)(S.acc[i] + (o[i] * k >> 15)), o[i + 1] = (int16_t)(S.acc[i + 1] + (o[i + 1] * k >> 15));
+                }
+                S.duck = d1 > 0.9999f ? 1 : d1;
+                continue;
+            }
+        }
+        float peak = 0, d = d0;
         for (int i = 0; i < 2 * n; i += 2, d += dd) {
             const float l = o[i] * d + (float)S.acc[i], r = o[i + 1] * d + (float)S.acc[i + 1];
             S.mix[i] = l, S.mix[i + 1] = r;
