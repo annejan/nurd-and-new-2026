@@ -228,6 +228,11 @@ static void bubbly_in_hand(float x, float z, float yaw, float t) {
     q.j[BUB_ROOT].a[0] = acosf(clampf(w[1], -1, 1));
     if (u >= 0) q.scale[BUB_CORK] = 0.001f;  // gone; it flies by itself below
     put(BUBBLY, grip[0], grip[1], grip[2], yaw_b, &q);
+    stage_actor_t* const* all;
+    const int             n = crew_actors(&all);
+    if (n == 0 || put_who[n - 1] != BUBBLY) return;  // no crew.bin, or no room
+    stage_actor_t* b = all[n - 1];
+    b->radius        = 0.25f;  // as crew_load has it
     bub.on = u > -0.5f && u < 3.0f, bub.u = u;
     const float neck[3] = {0, BUBBLY_CORK, 0};
     crew_point(BUBBLY, BUB_ROOT, neck, bub.mouth);
@@ -241,12 +246,9 @@ static void bubbly_in_hand(float x, float z, float yaw, float t) {
     m0[0] += x, m0[2] += z;
     memcpy(bub.m0, m0, sizeof(m0)), memcpy(bub.d0, d0, sizeof(d0));
     cork_at(u, bub.cork);
-    stage_actor_t* const* all;
-    const int             n = crew_actors(&all);
-    if (n == 0 || put_who[n - 1] != BUBBLY) return;  // no crew.bin, or no room
-    stage_actor_t* b = all[n - 1];
-    float                 at[3];
+    float at[3];
     crew_local(b->pos[0], b->pos[1], b->pos[2], b->yaw, bub.cork, at);
+    b->radius = 0.30f + sqrtf(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]);  // the cork is seen, though the bottle is not
     const float sp = sinf(u * 47), cp = cosf(u * 47);  // it tumbles
     const float R[3][3] = {{1, 0, 0}, {0, cp, -sp}, {0, sp, cp}};
     for (int r = 0; r < 3; r++) memcpy(b->M[BUB_CORK][r], R[r], sizeof(R[r])), b->M[BUB_CORK][r][3] = at[r];
@@ -277,13 +279,15 @@ static void churn_mouth(float out[3]) {
 static void churn_on_street(void) {
     if (!carb_here && N.t < T_COUNT - 3) return;
     put(CHURN, CHURN_X, 0, CHURN_Z, CHURN_YAW, NULL);
-    if (carb_age < 0 || carb_age >= CARB_RELOAD) return;  // loaded
     stage_actor_t* const* all;
     const int             n = crew_actors(&all);
     if (n == 0 || put_who[n - 1] != CHURN) return;
     stage_actor_t* c = all[n - 1];
-    float                 high;
-    const float           way = lid_way(carb_age, &high), turn = way / 0.10f, sr = sinf(turn), cr = cosf(turn);
+    c->radius        = 0.45f;  // as crew_load has it
+    if (carb_age < 0 || carb_age >= CARB_RELOAD) return;  // loaded
+    float       high;
+    const float way = lid_way(carb_age, &high), turn = way / 0.10f, sr = sinf(turn), cr = cosf(turn);
+    c->radius       = 0.45f + way + CHURN_MOUTH;  // the ball far down the street is seen, though the churn is not
     const float           R[3][3] = {{1, 0, 0}, {0, cr, sr}, {0, -sr, cr}}, at[3] = {0, high, CHURN_MOUTH + way};
     for (int r = 0; r < 3; r++) memcpy(c->M[CH_LID][r], R[r], sizeof(R[r])), c->M[CH_LID][r][3] = at[r];
 }
@@ -1717,7 +1721,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     // who is there, and of them who can be seen from here
     meter_lap(M_SCENE);
     crew_begin();
-    leaf_there = nput = shadow_there = 0;
+    leaf_there = nput = shadow_there = bub.on = 0;  // the bubbly sprays only where its holder is put
     shot->who(t);
     leaf();  // a doorway without it is a hole
     stage_actor_t* const* all;
