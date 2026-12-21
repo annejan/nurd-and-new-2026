@@ -983,8 +983,8 @@ static const shot_t shots[] = {
     {B(73.5f) - BEAT, who_street_dance_south, KEYS(K(0, -0.4f, 0.6f, -7.9f, 1.9f, 4.6f, -1.0f, 0.8f), K(1, 1.0f, 0.6f, -8.2f, 2.3f, 4.8f, -1.0f, 0.8f)), L_FIRE, SMALL},
     {B(75) - BEAT, who_street_dance, KEYS(K(0, -1.0f, 1.3f, -10.2f, -1.0f, 6.4f, 0, 0.82f), K(1, -1.0f, 1.3f, -9.7f, -1.0f, 6.6f, 0, 0.82f)), L_FIRE, SMALL},
     {B(76), who_street_dance, KEYS(K(0, 3.4f, 1.2f, -10.2f, 3.4f, 6.4f, 0, 0.82f), K(1, 4.0f, 1.2f, -10.0f, 4.0f, 6.4f, 0, 0.82f)), L_FIRE, SMALL},
-    {B(77.25f), who_street_dance_south, KEYS(K(0, 2.7f, 1.4f, -7.0f, 1.9f, 1.6f, -3.6f, 0.95f), K(1, 2.3f, 1.3f, -7.2f, 1.8f, 1.7f, -3.6f, 0.95f)), L_FIRE, SMALL},
-    {B(78), who_street_dance, KEYS(K(0, 2.0f, 1.0f, -9.6f, 2.0f, 6.2f, 0, 0.74f), K(1, 2.0f, 2.2f, -10.4f, 2.0f, 6.0f, 0, 0.74f)), L_FIRE, SMALL},
+    // the crane: up out of the crowd, past the white band of the roof, at the top on the three of bar 78; then it hangs over the street
+    {B(77.25f), who_street_dance, KEYS(K(0, 2.6f, 1.2f, -6.4f, 2.2f, 2.6f, 0, 0.80f), K(0.22f, 2.5f, 3.0f, -8.0f, 2.2f, 3.6f, 3.0f, 0.76f), K(0.43f, 2.2f, 6.5f, -11.5f, 2.2f, 5.0f, 6.0f, 0.72f), K(1, 2.1f, 6.8f, -12.0f, 2.2f, 5.1f, 6.0f, 0.72f)), L_FIRE, SMALL},
     // ---- the first days of the year
     {B(79), who_after, KEYS(K(0, 2.6f, 1.5f, -8.2f, 2.4f, 4.2f, 0, 0.95f), K(1, 2.8f, 1.6f, -8.9f, 2.4f, 4.2f, 0, 0.95f)), L_AFTER, 0},
     {B(80.5f), who_new_year, KEYS(K(0, -3.95f, 1.45f, 2.85f, -2.9f, 0.6f, 0.9f, 1.15f), K(1, -3.85f, 1.45f, 2.8f, -2.9f, 0.6f, 0.9f, 1.15f)), L_SLEEP, 0},
