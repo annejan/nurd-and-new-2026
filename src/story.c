@@ -1152,7 +1152,7 @@ static void fireworks_init(void) {
         static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, 0, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, 0, C_GOLD};
         const int   flat = big[bar] >= F_INVADER;
         const float fx   = big[bar] == F_PAC ? 1.0f : big[bar] == F_2027 ? 0.3f : -3.0f;
-        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? fx : 0), flat ? (big[bar] == F_2027 ? 12.5f : 19.0f) : 20.0f, mz, flat ? (big[bar] == F_2027 ? 9.5f : 13.0f) : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
+        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? fx : 0), flat ? (big[bar] == F_2027 ? 11.0f : 19.0f) : 20.0f, mz, flat ? (big[bar] == F_2027 ? 9.5f : 13.0f) : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
         if (!flat) {
             const int k = big[bar] == F_WILLOW ? F_WILLOW : F_PEONY;
             add_burst(t, mx - 14, 18.0f, mz + 2, 12.6f, k, left[bar], C_WHITE, 0.4f);
