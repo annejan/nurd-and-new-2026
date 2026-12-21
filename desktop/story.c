@@ -352,7 +352,7 @@ static int party_loop(double nye_in) {
         const int    nye = story_new_year(now, midnight, 900, &left, &t_ms);
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) return SDL_Quit(), 0;
-            if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && party > 0) story_key((uint32_t)((now - party) * 1000) + 1, e.key.keysym.sym);
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && party > 0) story_key(story_length_ms() + (uint32_t)((now - party) * 1000), e.key.keysym.sym);
         }
         if (nye == 1) {  // waiting for the film that ends at midnight
             story_wait_ms((uint32_t)((midnight - now) * 1000)), story_party_stop(), party = 0;
@@ -360,14 +360,14 @@ static int party_loop(double nye_in) {
         } else if (nye == 2 || nye == 3) {
             story_wait_ms(0);
             if (was != nye && nye == 2) start_music(t_ms / 1000.0f);
-            if (nye == 3 && party == 0) party = midnight - story_midnight_s() + story_length_ms() / 1000.0, story_party(1);  // from the film's end: the same on every screen
-            if (nye == 3) t_ms = (uint32_t)((now - party) * 1000) + 1;
+            // the party on the film's clock from its end, as on the badge: the same on every screen
+            if (nye == 3 && party == 0) party = midnight - story_midnight_s() + story_length_ms() / 1000.0, story_party(story_length_ms());
         } else {  // the film, then four minutes of party, then the film again
             const double in = now - film;
             if (in * 1000 < story_length_ms()) t_ms = (uint32_t)(in * 1000);
             else {
-                if (party == 0) party = now, story_party(1);
-                t_ms = (uint32_t)((now - party) * 1000) + 1;
+                if (party == 0) party = now, story_party(story_length_ms());  // the encore's clock goes on from the film's end (a party from 0 ms would be the film again)
+                t_ms = story_length_ms() + (uint32_t)((now - party) * 1000);
                 if (now - party > 240) film = now, party = 0, story_party_stop(), start_music(0);
             }
         }
