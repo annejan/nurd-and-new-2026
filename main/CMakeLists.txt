@@ -12,6 +12,7 @@ idf_component_register(
 		"../src/set.c"
 		"../src/crew.c"
 		"../src/moves.c"
+		"../src/sfx_none.c"
 		"ppa_overlay.c"
 	PRIV_REQUIRES
 		esp_app_format
