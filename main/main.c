@@ -520,22 +520,33 @@ static void begin_sound(void) {
         ESP_LOGW(TAG, "No sound");
     }
 }
-static void start_music(uint32_t from_ms) {
+static double film_start_s;  // New Year's Eve: when the film starts by the wall clock (seconds since 1970); 0 not
+static double wall_s(void);
+static void   start_music(uint32_t from_ms) {
     static bool open;
     if (open) return;
     open = true;
+    const int64_t opened_us = esp_timer_get_time();
     if (!music_open(in_data_dir("music.wav"), TPK_AUDIO_SAMPLE_RATE)) {
         ESP_LOGW(TAG, "No music: %s", music_error());
         return;
     }
+    const uint32_t length = music_length_ms(), loops = length ? from_ms / length : 0;  // a late start: the song loops, so less than once round
+    const uint32_t open_ms = (uint32_t)((esp_timer_get_time() - opened_us) / 1000);
     static int16_t skip[2 * 1024];
-    do {  // the reader task waits for music_ready: this is the only reader now
+    for (;;) {  // the reader task waits for music_ready: this is the only reader now
+        // New Year's Eve: where the film is by the wall clock now, after the open and the skip so far, the same on every badge
+        if (film_start_s > 0) from_ms = (uint32_t)((wall_s() - film_start_s) * 1000);
+        const int64_t to = (int64_t)from_ms - (int64_t)loops * length;
         while (music_pump()) {
         }
-        if (music_ms() < from_ms) music_fill(skip, 1024);
-    } while (music_ms() < from_ms);
+        if ((int64_t)music_ms() >= to) break;
+        music_fill(skip, 1024);
+        tpk_crashlog_progress();  // up to a song's length of decoding: not a stall
+    }
     music_ready = true;
-    ESP_LOGI(TAG, "Music: %lu ms from %lu ms, %s", (unsigned long)music_length_ms(), (unsigned long)from_ms, audio_on ? "playing" : "no sound");
+    ESP_LOGI(TAG, "Music: %lu ms from %lu ms (%lu), opened in %lu ms, ready after %lu ms, %s", (unsigned long)length, (unsigned long)from_ms, (unsigned long)music_ms(),
+             (unsigned long)open_ms, (unsigned long)((esp_timer_get_time() - opened_us) / 1000), audio_on ? "playing" : "no sound");
 }
 
 static char log[96], old[96];  // the log on the card: its name, and the one before
@@ -762,10 +773,10 @@ void app_main(void) {
         midnight         = next_midnight(now);
         uint32_t left, t;
 #ifndef NURDNEW_RELEASE
-        FILE* f = fopen(in_data_dir("nye.txt"), "r");  // a test: midnight is this many seconds away
+        FILE* f = fopen(in_data_dir("nye.txt"), "r");  // a test: midnight is this many seconds away, or "@1798758000": at that unix time
         if (f != NULL) {
-            int in = 0;
-            if (fscanf(f, "%d", &in) == 1) midnight = test_midnight = now + in;
+            char in[24] = "";
+            if (fscanf(f, "%23s", in) == 1) midnight = test_midnight = in[0] == '@' ? strtod(in + 1, NULL) : now + atoi(in);
             fclose(f);
             remove(in_data_dir("nye.txt"));
         }
@@ -787,6 +798,7 @@ void app_main(void) {
             }
             ESP_LOGI(TAG, "The time was fetched %.0f s ago, before the restart", now - synced_at);
             ESP_LOGI(TAG, "New Year's Eve: midnight in %.1f s", midnight - wall_s());
+            film_start_s = midnight - story_midnight_s();
         }
     }
     // The date, for the card: what the clock says, or nothing when it was never set
@@ -843,11 +855,19 @@ void app_main(void) {
     const int64_t start_us = esp_timer_get_time();
     uint32_t      now_ms = 0, encore_ms = 0, key_ms = 0;  // the encore runs on its own clock, from encore_ms on
     int64_t       encore_us = 0, volume_us = 0, steered_us = 0;
+    // New Year's Eve at the last picture, flying or not: 1 the clock waits, 2 the film, 3 the party; its seconds to midnight, the film's ms
+    int      nye_was = 0;
+    uint32_t nye_left = 0, nye_ms = 0;
+    bool     fly_ended = false;  // the flight took off from the encore: it lands there, not in a film that is over
     phase_begin(&phase);
     unsigned frame = 0;
 
     for (;;) {
         bsp_input_event_t event;
+        bool              land = false;  // F, the gamepad's Start, or New Year's countdown: out of the flight
+        const float       mid_s = story_midnight_s();
+        // New Year's Eve: the clock waits for no key but Esc and the volume; no take-off from 30 s before the film to 10 s after midnight
+        const bool clock_waits = nye_was == 1, no_fly = (nye_was == 1 && nye_left <= mid_s + 30) || (nye_was == 2 && nye_ms < (uint32_t)((mid_s + 10) * 1000));
         while (input != NULL && xQueueReceive(input, &event, 0) == pdTRUE) {
             if (event.type == INPUT_EVENT_TYPE_ACTION && event.args_action.type == BSP_INPUT_ACTION_TYPE_POWER_BUTTON &&
                 event.args_action.state) {
@@ -877,21 +897,27 @@ void app_main(void) {
                 const int c = event.args_keyboard.ascii;
                 typed       = c == '\n' || c == '\r' ? 13 : c == 127 || c == '\b' ? 8 : c;
             }
-            if (event.type == INPUT_EVENT_TYPE_SCANCODE) {
+            if (event.type == INPUT_EVENT_TYPE_SCANCODE && !clock_waits) {
                 const unsigned code = event.args_scancode.scancode;
                 if (code == BSP_INPUT_SCANCODE_F && arcade_active()) {
                     if (!arcade_typing()) arcade_stop();  // an F among the three letters is a letter
                 } else if (code == BSP_INPUT_SCANCODE_E && story_at_arcade()) {
                     arcade_start(), game_ms = 0, steered_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "Plays the arcade machine");
-                } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0) {
-                    story_fly(!story_flying(), (uint32_t)(esp_timer_get_time() / 1000));
+                } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0 && story_flying()) {
+                    land = true;
+                } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0 && !no_fly) {
+                    fly_ended = encore_us != 0;
+                    story_fly(1, (uint32_t)(esp_timer_get_time() / 1000));
                     go = 0, encore_us = 0, steered_us = esp_timer_get_time();
-                    ESP_LOGI(TAG, "%s", story_flying() ? "Takes off" : "Lands");
+                    ESP_LOGI(TAG, "Takes off");
                 } else fly_key(code);
             }
-            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && story_flying() && (event.args_keyboard.ascii | 32) == 'c') {
+            if (event.type != INPUT_EVENT_TYPE_KEYBOARD || clock_waits) {
+            } else if (story_flying() && (event.args_keyboard.ascii | 32) == 'c') {
                 story_key((uint32_t)(esp_timer_get_time() / 1000), 'c');  // the churn (C for carbid): on the flight's clock
+            } else if (nye_was >= 2) {  // New Year's film or party: a rocket or the churn, but no encore and no minute without a key
+                if (event.args_keyboard.ascii > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f') story_key(now_ms, event.args_keyboard.ascii);
             } else if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
                 story_key(now_ms, event.args_keyboard.ascii)) {
                 if (encore_us == 0) {
@@ -925,26 +951,44 @@ void app_main(void) {
             if (game_step((uint32_t)(t0 / 1000))) steered_us = t0;
             else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // nobody plays for five minutes
         } else if (story_flying()) {
-            bool land = false;
+            bool pad_land = false;
             game_ms = 0;
-            if (fly_step((uint32_t)(t0 / 1000), &land) || arcade_active()) steered_us = t0;  // a click or A at the machine plays
-            if (land) story_fly(0, 0);
+            if (fly_step((uint32_t)(t0 / 1000), &pad_land) || arcade_active()) steered_us = t0;  // a click or A at the machine plays
+            if (pad_land) land = true;
             else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // five minutes and nobody steers
         }
-        uint32_t  ny_left = 0, ny_ms = 0;
-        const int ny = new_year && !story_flying() && !encore_us ? story_new_year(wall_s(), midnight, 1e9, &ny_left, &ny_ms) : 0;
-        if (ny == 1) {
-            story_wait(ny_left), ny_ms = (uint32_t)(t0 / 1000);
-        } else if (ny) {
-            story_wait(0);
-            start_music(ny_ms);  // once
-            if (ny == 3) story_party(ny_ms);
-        }
-        const uint32_t t_ms = now_ms = ny ? ny_ms : story_flying() ? (uint32_t)(t0 / 1000) : encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
+        // New Year's Eve, flying or not: where the wall clock stands
+        uint32_t     ny_left = 0, ny_ms = 0;
+        const double wall = new_year ? wall_s() : 0;
+        nye_was = new_year ? story_new_year(wall, midnight, 1e9, &ny_left, &ny_ms) : 0;
+        nye_left = ny_left, nye_ms = nye_was >= 2 ? ny_ms : 0;
+        if (story_flying() && nye_was == 2 && ny_ms > (uint32_t)((mid_s - 14) * 1000) && ny_ms < (uint32_t)((mid_s + 10) * 1000)) land = true;  // the countdown (T_COUNT - 5 s): down to see it
         // the story ends in black by itself; leave before the music would start over
         const uint32_t music = audio_on ? music_length_ms() : 0, total = music > 0 && music < story_length_ms() ? music : story_length_ms();
+        if (land && story_flying()) {
+            story_fly(0, 0);
+            go = 0, steered_us = t0;
+            if (!nye_was && (fly_ended || show_ms(start_us) + 40 >= total)) {  // after the film or from the encore: back into the encore, with a rocket
+                encore_us = t0, encore_ms = key_ms = story_card_ms() + 2000;
+                story_key(encore_ms, ' ');
+            }
+            ESP_LOGI(TAG, "Lands%s", encore_us ? " in the encore" : "");
+        }
+        const int ny = !story_flying() && !encore_us ? nye_was : 0;
+        if (ny == 1) {
+            story_wait_ms((uint32_t)((midnight - wall) * 1000)), ny_ms = (uint32_t)(t0 / 1000);
+        } else if (ny) {
+            story_wait_ms(0);
+            start_music(ny_ms);  // once
+            if (ny == 3) story_party(story_length_ms());  // the first call counts: the film's end on the wall clock, the same on every badge
+        }
+        const uint32_t t_ms = now_ms = ny ? ny_ms : story_flying() ? (uint32_t)(t0 / 1000) : encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
         if (story_flying() || ny) {
-        } else if (encore_us ? t_ms - key_ms > 60000 : t_ms + 40 >= total) {  // the encore: a minute without a key
+        } else if (!encore_us && t_ms + 40 >= total) {  // the film's end without a key: the party, ended by the encore's minute without a key
+            story_party(t_ms);
+            encore_us = t0, encore_ms = key_ms = t_ms;
+            ESP_LOGI(TAG, "The film ended after %lu ms: a minute of party", (unsigned long)t_ms);
+        } else if (encore_us && t_ms - key_ms > 60000) {  // the encore: a minute without a key
             ESP_LOGI(TAG, "The story ended after %lu ms", (unsigned long)t_ms);
             phase_end(&phase);
             leave();
