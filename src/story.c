@@ -1098,6 +1098,7 @@ static struct {
     float    mix;                // 0 to 1: from the light of the room before to this one's
     int      light, before;
     int      at_arcade;          // one can play: story_at_arcade()
+    int      near_arcade;        // within 4 m of the machine, before it: the LEDs play its lights
 } fly;
 #define STARS 90
 static float star[STARS][4];  // a direction, and how fast
@@ -1813,12 +1814,13 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         const float l = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-6f;
         N.look[0] = dx / l, N.look[1] = dy / l, N.look[2] = dz / l, N.half_view = atanf(1.0f / focal) + 0.15f;
     }
-    fly.at_arcade = 0;
+    fly.at_arcade = fly.near_arcade = 0;
     if (fly.on) {  // near the arcade machine's screen, and looking at it: one can play
         static const float at[2] = {P_ARCADE};
         const float        x0 = P_ROOM_X0 + 0.02f, k = (at[0] - x0) * 2 / 0.70f, mid[3] = {x0 + 0.36f * k + 0.006f, 1.30f, at[1]};
         const float        sx = mid[0] - pos[0], sy = mid[1] - pos[1], sz = mid[2] - pos[2], d = sqrtf(sx * sx + sy * sy + sz * sz) + 1e-3f;
-        fly.at_arcade = d < 1.3f && pos[0] > mid[0] + 0.2f && (sx * N.look[0] + sy * N.look[1] + sz * N.look[2]) / d > 0.82f;
+        fly.at_arcade   = d < 2.0f && pos[0] > mid[0] + 0.2f && (sx * N.look[0] + sy * N.look[1] + sz * N.look[2]) / d > 0.7f;
+        fly.near_arcade = d < 4.0f && pos[0] > mid[0] + 0.2f;
     }
     arcade_show_scores(fly.on);  // the machine shows the best five now and then; not in the film
     N.flash = fire_light(ft);
@@ -2301,7 +2303,8 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
         } else if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
             const float own = 0.55f + 0.45f * sinf(N.ft * 9 + i * 2.1f), k = minf(1, N.flash * 1.3f) * own;
             led(o, 0.01f + k * burst_rgb[0], 0.01f + k * burst_rgb[1], 0.03f + k * burst_rgb[2]);
-        } else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
+        } else if (fly.on && fly.near_arcade) arcade_glow(o, i, t_ms);  // the machine's own lights
+        else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
         else if (t < T_TITLE) led(o, 0, 0, 0.05f * dark);
         else if (t < B(2.5f)) led_hue(o, i / 6.0f, 0.35f);
         else if (t >= T_COUNT) {  // ten to one: as many as are left, from six on

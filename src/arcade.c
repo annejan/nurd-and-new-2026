@@ -589,6 +589,13 @@ int arcade_hint(void) {
 static void led(uint8_t to[3], int r, int g, int b) {
     to[0] = (uint8_t)(r > 255 ? 255 : r < 0 ? 0 : r), to[1] = (uint8_t)(g > 255 ? 255 : g < 0 ? 0 : g), to[2] = (uint8_t)(b > 255 ? 255 : b < 0 ? 0 : b);
 }
+void arcade_glow(uint8_t rgb[3], int i, uint32_t ms) {
+    static const uint8_t own[3][3] = {{242, 38, 115}, {255, 140, 26}, {38, 179, 242}};  // the cabinet's stripes
+    const int            n = (int)(ms / 83 % 10), at = n < 6 ? n : 10 - n, d = at > i ? at - i : i - at;  // 12 steps a second, as the attract mode
+    const int            k = d == 0 ? 255 : d == 1 ? 90 : 30;
+    const uint8_t*       o = own[(i < 3 ? i : 5 - i)];
+    led(rgb, o[0] * k / 255, o[1] * k / 255, o[2] * k / 255);
+}
 void arcade_leds(uint8_t rgb[6][3]) {
     static const uint8_t own[3][3] = {{242, 38, 115}, {255, 140, 26}, {38, 179, 242}};  // the cabinet's stripes
     const int            n         = (int)(G.all_us / (1000000 / HZ));

@@ -37,6 +37,9 @@ void arcade_step(float dt);  // seconds since the last call
 void arcade_draw(uint16_t* fb);
 // The badge's six LEDs while it plays: a flash on a cap, red on a hit
 void     arcade_leds(uint8_t rgb[6][3]);
+// LED i of the six (0 to 5) near the machine while it plays itself, `ms` on any
+// clock: its stripes' colours, a light that runs to and fro
+void     arcade_glow(uint8_t rgb[3], int i, uint32_t ms);
 uint32_t arcade_ms(void);  // since arcade_start
 // What to say under it: 0 nothing, 1 how to play (before a run), 2 how to type
 // the letters, 3 how to play again
