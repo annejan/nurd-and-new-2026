@@ -252,6 +252,7 @@ typedef struct {
     int      lives, score, hurt, want_jump;
     int      caught, hit;  // the step of the last cap, the last hit, + 1
     int      next_score;
+    int      year;  // the step it made 2027, + 1
     uint32_t rng, games;
     crate_t  crate[CRATES];
     int      ncrate, last_x, last_high, last_pair;
@@ -269,6 +270,7 @@ static uint32_t roll(void) {  // xorshift
     x ^= x << 13, x ^= x >> 17, x ^= x << 5;
     return G.rng = x;
 }
+#define TOP_SPEED_RUN (60 * HZ + (7400 - 4800) * HZ / 25)  // the step it gets no faster
 static int speed_now(void) {  // FX a step: faster as it goes on, game pixels a second x 100 first
     const int s = G.run < 60 * HZ ? G.run * 80 / HZ : 4800 + (G.run - 60 * HZ) * 25 / HZ;
     const int v = 3600 + (s > 7400 ? 7400 : s);
@@ -276,15 +278,18 @@ static int speed_now(void) {  // FX a step: faster as it goes on, game pixels a 
 }
 // The next crate: a jump and a bit after the last one, so that it can land
 // and jump again. Faster, now and then two low ones close together: one jump
-// over both
+// over both. At top speed it still gets harder: less room between them (a game
+// pixel less each 10 s, from 30 and 40 at random down to 8 and 18), more pairs
+// and more crates two high
 static void add_crate(void) {
-    const int v    = speed_now() * HZ / FX;  // game pixels a second
-    const int pair = G.ncrate > 0 && v >= 60 && G.last_high == 1 && !G.last_pair && roll() % 4 == 0;
-    int       x    = pair ? G.last_x + 12 + (int)(roll() % 3) : G.last_x + v * 76 / 100 + 30 + (int)(roll() % 40);
+    const int v     = speed_now() * HZ / FX;  // game pixels a second
+    const int tight = G.run > TOP_SPEED_RUN ? (G.run - TOP_SPEED_RUN) / (10 * HZ) : 0, more = tight > 22 ? 22 : tight;
+    const int pair  = G.ncrate > 0 && v >= 60 && G.last_high == 1 && !G.last_pair && (tight ? (int)(roll() % 100) < 25 + more * 25 / 22 : roll() % 4 == 0);
+    int       x     = pair ? G.last_x + 12 + (int)(roll() % 3) : G.last_x + v * 76 / 100 + 30 - more + (int)(roll() % (uint32_t)(40 - more));
     if (G.ncrate == 0) x = G.way / FX + FIELD_W + 12;
     if (pair) G.crate[G.ncrate - 1].caps &= 1;  // no caps between the two
     crate_t* c = &G.crate[G.ncrate++];
-    *c = (crate_t){.x = x, .high = pair || roll() % 3 ? 1 : 2, .caps = pair ? 1 : (int)(roll() % 8) | 2};
+    *c = (crate_t){.x = x, .high = pair || (tight ? (int)(roll() % 100) >= 33 + more * 17 / 22 : roll() % 3 != 0) ? 1 : 2, .caps = pair ? 1 : (int)(roll() % 8) | 2};
     G.last_x = x, G.last_high = c->high, G.last_pair = pair;
 }
 static float pan_of(int x) {
@@ -320,6 +325,7 @@ void arcade_input(unsigned held, int typed) {
 }
 
 static void score(int n) {
+    if (G.score < 2027 && G.score + n >= 2027) G.year = G.run + 1, sfx_play(SFX_SCORE, 0, 1, 0);  // the year: a banner and the LEDs
     G.score += n;
     if (G.score >= G.next_score) G.next_score += 1000, sfx_play(SFX_SCORE, 0, 0.8f, 0);
 }
@@ -553,7 +559,10 @@ void arcade_draw(uint16_t* fb) {
             play_field(c);
             text(c, G.steps < READY_STEPS - 30 ? "READY" : "GO!", -1, 10, 2, G.steps >> 3 & 1 ? ARC_YELLOW : ARC_WHITE);
             break;
-        case RUN: play_field(c); break;
+        case RUN:
+            play_field(c);
+            if (G.year && G.run + 1 - G.year < 2 * HZ) text(c, "2027!", -1, 10, 2, n >> 2 & 1 ? ARC_YELLOW : ARC_PINK);
+            break;
         case OVER:
             play_field(c);
             box(c, 1, 8, FIELD_W - 2, 14, ARC_NAVY);  // as wide as the words
@@ -589,6 +598,13 @@ int arcade_hint(void) {
 static void led(uint8_t to[3], int r, int g, int b) {
     to[0] = (uint8_t)(r > 255 ? 255 : r < 0 ? 0 : r), to[1] = (uint8_t)(g > 255 ? 255 : g < 0 ? 0 : g), to[2] = (uint8_t)(b > 255 ? 255 : b < 0 ? 0 : b);
 }
+void arcade_glow(uint8_t rgb[3], int i, uint32_t ms) {
+    static const uint8_t own[3][3] = {{242, 38, 115}, {255, 140, 26}, {38, 179, 242}};  // the cabinet's stripes
+    const int            n = (int)(ms / 83 % 10), at = n < 6 ? n : 10 - n, d = at > i ? at - i : i - at;  // 12 steps a second, as the attract mode
+    const int            k = d == 0 ? 255 : d == 1 ? 90 : 30;
+    const uint8_t*       o = own[(i < 3 ? i : 5 - i)];
+    led(rgb, o[0] * k / 255, o[1] * k / 255, o[2] * k / 255);
+}
 void arcade_leds(uint8_t rgb[6][3]) {
     static const uint8_t own[3][3] = {{242, 38, 115}, {255, 140, 26}, {38, 179, 242}};  // the cabinet's stripes
     const int            n         = (int)(G.all_us / (1000000 / HZ));
@@ -608,6 +624,12 @@ void arcade_leds(uint8_t rgb[6][3]) {
             if (hit < 40) {
                 const int k = 255 * (40 - hit) / 40;
                 r = r * (40 - hit) / 40 + k, g = g * hit / 40, b = b * hit / 40;
+            }
+            const int year = G.year ? G.run + 1 - G.year : 999;
+            if (year < 2 * HZ) {  // 2027: a rocket's colours, crackling
+                static const uint8_t fire[6][3] = {{255, 56, 41}, {255, 184, 64}, {77, 255, 89}, {64, 242, 255}, {255, 82, 204}, {255, 245, 224}};
+                const int            k = (2 * HZ - year) * ((year / 3 + i) & 1 ? 255 : 120) / (2 * HZ);
+                r = fire[i][0] * k / 255, g = fire[i][1] * k / 255, b = fire[i][2] * k / 255;
             }
         } else if (G.mode == OVER) {
             const int k = 30 + (G.steps * 4 % 120 < 60 ? G.steps * 4 % 120 : 120 - G.steps * 4 % 120) * 3;

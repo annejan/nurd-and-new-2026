@@ -924,9 +924,9 @@ static const shot_t shots[] = {
     {B(7.5f), who_street, KEYS(K(0, -1.75f, 1.6f, -0.75f, 1.5f, 1.15f, 0.15f, 1.0f), K(1, -1.45f, 1.6f, -0.6f, 1.5f, 1.2f, 0.15f, 1.0f)), L_NIGHT, ALONG},
     {B(9.75f), who_street, KEYS(K(0, 5.9f, 1.5f, -1.8f, 2.0f, 1.15f, -0.95f, 1.1f), K(1, 6.1f, 1.5f, -1.75f, 3.6f, 1.2f, -0.7f, 1.1f)), L_NIGHT, 0},
     // ---- the bell: he rings; nothing; he rings again, and reads
-    {B(11.75f), who_street, KEYS(K(0, 3.25f, 1.5f, -1.25f, 4.28f, 1.28f, -0.28f, 1.1f), K(1, 3.30f, 1.5f, -1.22f, 4.28f, 1.3f, -0.28f, 1.1f)), L_NIGHT, 0},
+    {B(11.75f), who_street, KEYS(K(0, 3.25f, 1.5f, -1.25f, 4.9f, 1.28f, -0.28f, 1.1f), K(1, 3.30f, 1.5f, -1.22f, 4.9f, 1.3f, -0.28f, 1.1f)), L_NIGHT, 0},  // the pale pane cut by the edge
     {B(12.75f), who_street, KEYS(K(0, 3.2f, 1.4f, -6.4f, 3.9f, 1.9f, 0, 1.0f), K(1, 3.2f, 1.4f, -6.2f, 3.9f, 1.9f, 0, 1.0f)), L_NIGHT, 0},
-    {B(13.25f), who_street, KEYS(K(0, 3.45f, 1.48f, -1.05f, 4.25f, 1.33f, -0.1f, 1.15f), K(1, 3.50f, 1.48f, -1.0f, 4.25f, 1.36f, -0.1f, 1.2f)), L_NIGHT, 0},
+    {B(13.25f), who_street, KEYS(K(0, 3.45f, 1.48f, -1.05f, 4.85f, 1.33f, -0.1f, 1.15f), K(1, 3.50f, 1.48f, -1.0f, 4.85f, 1.36f, -0.1f, 1.2f)), L_NIGHT, 0},
     {B(14.4f), who_street, KEYS(K(0, -1.75f, 1.45f, -0.80f, 0.1f, 1.22f, 0, 1.0f), K(1, -2.1f, 1.45f, -0.95f, 0.1f, 1.15f, 0, 1.0f)), L_NIGHT, ALONG},
     // ---- the window
     {B(15.75f), who_street, KEYS(K(0, 2.9f, 1.55f, -0.75f, 1.6f, 1.4f, -0.15f, 1.1f), K(1, 2.8f, 1.53f, -0.75f, 1.6f, 1.4f, -0.15f, 1.15f)), L_NIGHT, 0},
@@ -1070,7 +1070,7 @@ static void part(float x, float y, float z, float size, uint16_t colour, float s
 
 // ---- The fireworks. Each burst is a line in a table that is made once; where
 // its stars are is worked out from its age alone.
-enum { F_PEONY, F_CHRYS, F_WILLOW, F_RING, F_PALM, F_CRACKLE, F_INVADER, F_PAC, F_KINDS };
+enum { F_PEONY, F_CHRYS, F_WILLOW, F_RING, F_PALM, F_CRACKLE, F_INVADER, F_PAC, F_2027, F_KINDS };
 enum { C_RED, C_GOLD, C_GREEN, C_BLUE, C_PINK, C_CYAN, C_WHITE, C_ORANGE, C_COLOURS };
 static const float fire_c[C_COLOURS][3] = {{1, 0.22f, 0.16f}, {1, 0.72f, 0.25f}, {0.30f, 1, 0.35f}, {0.35f, 0.50f, 1}, {1, 0.32f, 0.80f}, {0.25f, 0.95f, 1}, {1, 0.96f, 0.88f}, {1, 0.48f, 0.12f}};
 typedef struct {
@@ -1103,11 +1103,12 @@ static struct {
     float    mix;                // 0 to 1: from the light of the room before to this one's
     int      light, before;
     int      at_arcade;          // one can play: story_at_arcade()
+    int      near_arcade;        // within 4 m of the machine, before it: the LEDs play its lights
 } fly;
 #define STARS 90
 static float star[STARS][4];  // a direction, and how fast
 static float life_of(int kind) {
-    static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f};
+    static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f, 3.4f};
     return l[kind];
 }
 static void add_burst(float t, float x, float y, float z, float r, int kind, int c, int c2, float light) {
@@ -1149,13 +1150,14 @@ static void fireworks_init(void) {
         add_burst(B(64 + i * 0.375f), mx + (i & 1 ? 1 : -1) * (2 + 8 * frand(s, 21)), 16.0f + 6 * frand(s, 22), mz + 4 * frand(s, 23), 9.0f + 4 * frand(s, 24), kinds[i % 10], c, (c + 2) % C_COLOURS, 0.65f + 0.2f * (i % 2 == 0));
     }
     // the largest: three at once on each bar line, over all of the sky, others
-    // on the beats between. Two bars have a picture instead
+    // on the beats between. Three bars have a picture instead
     for (int bar = 0; bar < 8; bar++) {
         const float t = B(71 + bar);
-        static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_CHRYS, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_RED, C_GOLD};
-        static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, C_GOLD, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, C_CYAN, C_GOLD};
-        const int   flat = big[bar] == F_INVADER || big[bar] == F_PAC;
-        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? (big[bar] == F_PAC ? 1.0f : -3.0f) : 0), flat ? 19.0f : 20.0f, mz, flat ? 13.0f : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
+        static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_2027, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_GOLD, C_GOLD};
+        static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, 0, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, 0, C_GOLD};
+        const int   flat = big[bar] >= F_INVADER;
+        const float fx   = big[bar] == F_PAC ? 1.0f : big[bar] == F_2027 ? 0.3f : -3.0f;
+        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? fx : 0), flat ? (big[bar] == F_2027 ? 11.0f : 19.0f) : 20.0f, mz, flat ? (big[bar] == F_2027 ? 9.5f : 13.0f) : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
         if (!flat) {
             const int k = big[bar] == F_WILLOW ? F_WILLOW : F_PEONY;
             add_burst(t, mx - 14, 18.0f, mz + 2, 12.6f, k, left[bar], C_WHITE, 0.4f);
@@ -1204,6 +1206,7 @@ static float fire_light(float t) {
 // Pictures of stars, seen from the street: a nurd's fireworks
 static const char* const invader_px[8] = {"..#.....#..", "...#...#...", "..#######..", ".##.###.##.", "###########", "#.#######.#", "#.#.....#.#", "...##.##..."};
 static const char* const pac_px[9] = {"..#####..", ".#######.", "####.####", "######...", "####.....", "######...", "#########", ".#######.", "..#####.."};
+static const char* const year_px[5] = {"###.###.###.###", "..#.#.#...#...#", "###.#.#.###..#.", "#...#.#.#....#.", "###.###.###..#."};  // 41 stars
 
 static void one_burst(const burst_t* f, float a) {
     const float life = life_of(f->kind), old = a / life;
@@ -1216,17 +1219,18 @@ static void one_burst(const burst_t* f, float a) {
         part(o[0], o[1], o[2], f->r * (0.35f + a), rgbf(0.3f + 0.7f * c[0], 0.3f + 0.7f * c[1], 0.3f + 0.7f * c[2]), 0.75f * expf(-a * 9));
         part(o[0], o[1], o[2], f->r * 0.12f, 0xFFFF, expf(-a * 12));
     }
-    if (f->kind == F_INVADER || f->kind == F_PAC) {
-        if (np > FIRE_SHOWN - 100) return;  // it fades, and new ones want the place
+    if (f->kind >= F_INVADER) {  // a picture of stars
+        if (np > FIRE_SHOWN - (f->kind == F_2027 ? 45 : 100)) return;  // it fades, and new ones want the place
         const int          shut = f->kind == F_PAC && fmodf(a, 0.45f) < 0.16f;  // he eats
-        const char* const* px = f->kind == F_PAC ? pac_px : invader_px;
-        const int          rows = f->kind == F_PAC ? 9 : 8, cols = f->kind == F_PAC ? 9 : 11;
-        const float        e = 1 - expf(-a * 3.2f), step = f->r * 2 / 11 * e, fall = 0.25f * a * a;
+        const int          year = f->kind == F_2027;  // the year: it must read within the bar, so it opens fast and falls slowly
+        const char* const* px = f->kind == F_PAC ? pac_px : year ? year_px : invader_px;
+        const int          rows = f->kind == F_PAC ? 9 : year ? 5 : 8, cols = f->kind == F_PAC ? 9 : year ? 15 : 11;
+        const float        e = 1 - expf(-a * (year ? 7.0f : 3.2f)), step = f->r * 2 / (year ? 14 : 11) * e, fall = (year ? 0.12f : 0.25f) * a * a;
         for (int r = 0; r < rows; r++)
             for (int i = 0; i < cols; i++) {
                 if (px[r][i] != '#' && !(shut && r >= 2 && r <= 6 && i > 4 && i < 9 && i + abs(r - 4) / 2 < 9)) continue;
                 const float w = 0.85f + 0.15f * sinf(a * 14 + r * 3 + i * 5);
-                part(o[0] + (i - (cols - 1) * 0.5f) * step, o[1] + ((rows - 1) * 0.5f - r) * step - fall, o[2], 0.5f + 0.6f * e, head, fade * w);
+                part(o[0] + (i - (cols - 1) * 0.5f) * step, o[1] + ((rows - 1) * 0.5f - r) * step - fall, o[2], (0.5f + 0.6f * e) * (year ? 0.8f : 1), head, fade * w);
             }
         for (int i = 0; f->kind == F_PAC && i < 3; i++)  // what he eats next
             if (a < 0.9f + i * 0.45f) part(o[0] + (6.2f + i * 2.6f - a * 2.2f) * step, o[1] - fall, o[2], 0.9f, 0xFFFF, smooth(0.2f, 0.5f, a));
@@ -1825,9 +1829,13 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         shot = &encore;
         memcpy(pos, encore.key->pos, 12), memcpy(at, encore.key->at, 12), focal = encore.key->focal;
         pos[0] += 1.2f * sinf(ft * 0.15f), pos[1] += 0.15f * sinf(ft * 0.23f);
-        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a look down at it, and back to the sky
-            const float k = 0.6f * smooth(0, 0.35f, carb_age) * (1 - smooth(3.5f, 6, carb_age)), aim[3] = {CHURN_X - 2.0f, 1.4f, CHURN_Z};
-            for (int i = 0; i < 3; i++) at[i] = mixf(at[i], aim[i], k);
+        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a cut to it and the ball's way, a pan with the ball, and up to the sky
+            float       mouth[3], high;
+            const float a = carb_age, k = 1 - smooth(2.6f, 5.5f, a), way = lid_way(a, &high), with = smooth(0.3f, 1.6f, a);
+            churn_mouth(mouth);
+            const float aim[3] = {mouth[0] - 2.0f - with * (way - 2.0f), mixf(0.45f, high, with), CHURN_Z}, eye[3] = {-2.0f, 1.2f, -7.6f};  // the churn left of the crowd
+            for (int i = 0; i < 3; i++) at[i] = mixf(at[i], aim[i], 0.9f * k), pos[i] = mixf(pos[i], eye[i], k);
+            focal = mixf(focal, 3.4f, with * k);  // closer to the ball as it goes far
         }
     }
     if (fly.on) {
@@ -1859,12 +1867,13 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         const float l = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-6f;
         N.look[0] = dx / l, N.look[1] = dy / l, N.look[2] = dz / l, N.half_view = atanf(1.0f / focal) + 0.15f;
     }
-    fly.at_arcade = 0;
+    fly.at_arcade = fly.near_arcade = 0;
     if (fly.on) {  // near the arcade machine's screen, and looking at it: one can play
         static const float at[2] = {P_ARCADE};
         const float        x0 = P_ROOM_X0 + 0.02f, k = (at[0] - x0) * 2 / 0.70f, mid[3] = {x0 + 0.36f * k + 0.006f, 1.30f, at[1]};
         const float        sx = mid[0] - pos[0], sy = mid[1] - pos[1], sz = mid[2] - pos[2], d = sqrtf(sx * sx + sy * sy + sz * sz) + 1e-3f;
-        fly.at_arcade = d < 1.3f && pos[0] > mid[0] + 0.2f && (sx * N.look[0] + sy * N.look[1] + sz * N.look[2]) / d > 0.82f;
+        fly.at_arcade   = d < 2.0f && pos[0] > mid[0] + 0.2f && (sx * N.look[0] + sy * N.look[1] + sz * N.look[2]) / d > 0.7f;
+        fly.near_arcade = d < 4.0f && pos[0] > mid[0] + 0.2f;
     }
     arcade_show_scores(fly.on);  // the machine shows the best five now and then; not in the film
     N.flash = fire_light(ft);
@@ -1981,7 +1990,7 @@ typedef struct {
 } word_t;
 enum {
     W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
-    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
+    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_HINT_C, W_HINT_ARCADE, W_HINT_PAD, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
     W_PLAY = W_COUNT10 + 10, W_PLAY_HOW, W_PLAY_NAME, W_PLAY_AGAIN, W_ALL
 };
 static word_t      word[W_ALL];
@@ -2046,7 +2055,8 @@ void        story_set_now(int64_t unix_s, int hints) {
     hints_on = hints;
     if (days > 1 && days < 60) snprintf(days_left, sizeof(days_left), "%d days to go!", days);
     else if (days == 1) snprintf(days_left, sizeof(days_left), "Tomorrow!");
-    else if (days <= 0 && days > -4) snprintf(days_left, sizeof(days_left), "It is on now!");
+    else if (days <= 0 && days > -3) snprintf(days_left, sizeof(days_left), "31st: start me at 23:30!");  // its countdown ends at midnight. As wide as the card has room for
+    else if (days == -3) snprintf(days_left, sizeof(days_left), "Tonight: start at 23:30!");
     else if (days <= -4 && days > -7) snprintf(days_left, sizeof(days_left), "Happy 2027!");
 }
 static void make_words(void) {
@@ -2070,7 +2080,13 @@ static void make_words(void) {
     make(W_PLAY_HOW, &font_small_hi, "Left, right: run. Up, space: jump. Esc: back", 6);
     make(W_PLAY_NAME, &font_small_hi, "Type three letters - or up, down and A", 6);
     make(W_PLAY_AGAIN, &font_small_hi, "Space or A: again. Esc: back", 6);
-    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space up, Z down - mouse, gamepad. F: land", 6);
+    if (hints_on) {
+        make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT_C, &font_small_hi, "C: carbid!", 0);
+        make(W_HINT2, &font_small_hi, "Every key is a rocket - try I and P. C: carbid! Esc: out", 6);
+        make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, E/Q look, space up, Z down. F: land", 6);
+        make(W_HINT_PAD, &font_small_hi, "Mouse and gamepad fly too. F: land", 6);
+        make(W_HINT_ARCADE, &font_small_hi, "Through the hall, then left: the arcade machine. E: play", 6);
+    }
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
     for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
     for (int i = 0; i < W_CARD_END - W_CARD; i++) make(W_CARD + i, card[i].font, card[i].s, i == 0 ? 6 : 0);
@@ -2118,7 +2134,12 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     }
     if (fly.on) {
         if (fly.at_arcade) show(f, W_PLAY, -1, 34, 1, yellow);  // over the machine, not on its screen
-        else show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
+        else {  // how to fly; then where the arcade machine is. One at a time: they share a place
+            const float a = (t_ms - fly.start) / 1000.0f;
+            if (a < 7.5f) show(f, W_HINT3, -1, 426, shown(a, 0.2f, 7, 0.4f), cream);
+            else if (a < 15.5f) show(f, W_HINT_ARCADE, -1, 426, shown(a, 8, 15, 0.4f), cream);
+            else show(f, W_HINT_PAD, -1, 426, shown(a, 16, 21, 0.4f), cream);
+        }
         return;
     }
     if (play.on) {
@@ -2176,7 +2197,8 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     show(f, W_2026, 540, 8, k, yellow);  // with its halo just inside: the PPA leaves out what stands over the edge
     for (int i = 0; i < W_CARD_END - W_CARD; i++) show(f, W_CARD + i, 21, card[i].y, i < 4 ? k : later, card[i].rgb);
     show(f, W_DAYS, 345, 203, k, 0x35E0C8);
-    show(f, W_HINT, 452, 384, later * (0.6f + 0.4f * N.kick), cream);
+    const float two = fmodf(N.b, 8);  // two bars "Press a key!", two "C: carbid!"
+    show(f, (int)(N.b / 8) & 1 ? W_HINT_C : W_HINT, 452, 384, later * (0.6f + 0.4f * N.kick) * smooth(0, 0.15f, two) * (1 - smooth(7.7f, 8, two)), yellow);
     if (logo != NULL) overlay_add(f, logo, 706, 400, overlay_scaled(logo->w, 4 / 16.0f), overlay_scaled(logo->h, 4 / 16.0f), (int)(255 * k), false);
 }
 
@@ -2213,7 +2235,8 @@ int story_playing(void) {
 #define AIR  0.43f
 #define SIDE 0.30f  // in a doorway, which one goes through looking ahead
 static const float air[][6] = {
-    {-7.4f, 14.8f, 0.45f, 5.5f, -8.2f, -AIR},                                                                 // the street
+    {-7.4f, 14.8f, 0.45f, 3.0f, -5.0f, -AIR},                                                                 // the street: so high, and
+    {-7.4f, 14.8f, 0.45f, 2.2f, -8.2f, -4.8f},                                                                // lower near the hedge: no dark ground behind it
     {P_DOOR_X0 + SIDE, P_DOOR_X1 - SIDE, 0.4f, P_DOOR_H - 0.28f, -0.8f, P_HALL_Z0 + 0.9f},                         // the green door
     {P_HALL_X0 + 0.62f, P_HALL_X1 - AIR, 0.4f, P_CEILING - 0.3f, P_HALL_Z0 + 0.3f, P_HALL_Z1 - AIR},              // the hall, but for the open leaf
     {P_HALL_DOOR_X0 + SIDE, P_HALL_DOOR_X1 - SIDE, 0.4f, P_HALL_DOOR_H - 0.28f, P_HALL_Z1 - 0.8f, P_ROOM_Z0 + 0.8f},
@@ -2348,7 +2371,8 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
         } else if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
             const float own = 0.55f + 0.45f * sinf(N.ft * 9 + i * 2.1f), k = minf(1, N.flash * 1.3f) * own;
             led(o, 0.01f + k * burst_rgb[0], 0.01f + k * burst_rgb[1], 0.03f + k * burst_rgb[2]);
-        } else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
+        } else if (fly.on && fly.near_arcade) arcade_glow(o, i, t_ms);  // the machine's own lights
+        else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
         else if (t < T_TITLE) led(o, 0, 0, 0.05f * dark);
         else if (t < B(2.5f)) led_hue(o, i / 6.0f, 0.35f);
         else if (t >= T_COUNT) {  // ten to one: as many as are left, from six on
