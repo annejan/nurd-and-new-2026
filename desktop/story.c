@@ -264,9 +264,11 @@ static int write_wav(const char* path, int with_music, float from, float to, con
     for (; ms < (uint32_t)(to * 1000 + 0.5f); ms += 20, n++) {
         press(keys, ms / 1000.0f);
         if (party && !partied && ms >= story_length_ms()) story_party(ms), partied = 1;
-        if (flight) {  // a letter for each 0.1 s, as --fly
-            const char c = flight[(ms - fly_ms) / 100 % strlen(flight)];
-            story_fly_move(ms, (c == 'w') - (c == 's'), (c == 'd') - (c == 'a'), (c == ' ') - (c == 'c'), (c == 'r') - (c == 'l'), (c == 'u') - (c == 'n'));
+        if (flight) {  // a letter for each 0.1 s, as --fly: z down, c the churn on its first picture
+            const uint32_t slot = (ms - fly_ms) / 100;
+            const char     c    = flight[slot % strlen(flight)];
+            if (c == 'c' && (ms == fly_ms || (ms - 20 - fly_ms) / 100 != slot)) story_key(ms, 'c');
+            story_fly_move(ms, (c == 'w') - (c == 's'), (c == 'd') - (c == 'a'), (c == ' ') - (c == 'z'), (c == 'r') - (c == 'l'), (c == 'u') - (c == 'n'));
         }
         story_render(fb, ms);
         if (with_music) {
@@ -353,12 +355,12 @@ static int party_loop(double nye_in) {
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && party > 0) story_key((uint32_t)((now - party) * 1000) + 1, e.key.keysym.sym);
         }
         if (nye == 1) {  // waiting for the film that ends at midnight
-            story_wait(left), story_party_stop(), party = 0;
+            story_wait_ms((uint32_t)((midnight - now) * 1000)), story_party_stop(), party = 0;
             t_ms = (uint32_t)(now * 1000) % 600000;
         } else if (nye == 2 || nye == 3) {
-            story_wait(0);
+            story_wait_ms(0);
             if (was != nye && nye == 2) start_music(t_ms / 1000.0f);
-            if (nye == 3 && party == 0) party = now, story_party(1);
+            if (nye == 3 && party == 0) party = midnight - story_midnight_s() + story_length_ms() / 1000.0, story_party(1);  // from the film's end: the same on every screen
             if (nye == 3) t_ms = (uint32_t)((now - party) * 1000) + 1;
         } else {  // the film, then four minutes of party, then the film again
             const double in = now - film;
@@ -402,7 +404,7 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--mute") == 0) mute = 1;
         else if (strcmp(argv[i], "--bare") == 0) bare = 1;
         else if (strcmp(argv[i], "--badge") == 0) badge = 1;
-        else if (strcmp(argv[i], "--wait") == 0 && more) story_wait((uint32_t)atoi(argv[++i]));  // with --shot: the clock to midnight
+        else if (strcmp(argv[i], "--wait") == 0 && more) story_wait_ms((uint32_t)(atof(argv[++i]) * 1000));  // with --shot: the clock to midnight, s
         else if (strcmp(argv[i], "--party") == 0) party = 1, badge = 1;
         else if (strcmp(argv[i], "--nye") == 0 && more) nye_in = atof(argv[++i]), party = 1, badge = 1;
         else if (strcmp(argv[i], "--fly") == 0 && more) flight = argv[++i], badge = 1;
@@ -530,7 +532,12 @@ int main(int argc, char** argv) {
             } else if (story_at_arcade() && ((e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_e && !e.key.repeat) || e.type == SDL_MOUSEBUTTONDOWN)) {
                 arcade_start(), game_ms = SDL_GetTicks();
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_f && !e.key.repeat) {
-                story_fly(!story_flying(), SDL_GetTicks());
+                const int landing = story_flying();
+                story_fly(!landing, SDL_GetTicks());
+                if (landing && (encore || now_s + 0.04f >= to)) {  // after the film or from the encore: back into the encore, with a rocket (as main/main.c)
+                    encore = (story_card_ms() + 2000) / 1000.0f - SDL_GetTicks() / 1000.0f;
+                    story_key(story_card_ms() + 2000, ' ');
+                }
                 SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
             } else if (e.type == SDL_MOUSEMOTION && story_flying()) {
                 story_fly_look(e.motion.xrel * 0.0022f, e.motion.yrel * -0.0022f);
