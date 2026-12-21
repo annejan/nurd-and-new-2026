@@ -29,6 +29,9 @@
 #include "esp_netif_sntp.h"
 #include "wifi_connection.h"
 #include "wifi_remote.h"
+#include "esp_wifi.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include <sys/time.h>
 #include "bsp/storage.h"
 #include "badge_hid_host.h"
@@ -454,8 +457,23 @@ static void show_volume(uint16_t* pic, int percent) {
         for (int x = 0; x < full; x++) pic[y * w + x0 + 6 + x] = x < full * percent / 100 ? 0xFE67 : 0x39E9;
 }
 
-// The music, from `from_ms` on: decoded and thrown away up to there
-static void music_task(void* arg);
+// The sound starts first, silent: on New Year's Eve the Wi-Fi takes so much
+// internal RAM that it could not start after it. The music comes in later,
+// from `from_ms` on: decoded and thrown away up to there
+static volatile bool music_ready;
+static void          music_task(void* arg);
+static void          fill_or_silence(int16_t* samples, int frames) {
+    if (music_ready) music_fill(samples, frames);
+    else memset(samples, 0, (size_t)frames * 4);
+}
+static void begin_sound(void) {
+    if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(fill_or_silence) == ESP_OK) {
+        audio_on = true;
+        tpk_audio_set_volume(launcher_volume());
+    } else {
+        ESP_LOGW(TAG, "No sound");
+    }
+}
 static void start_music(uint32_t from_ms) {
     static bool open;
     if (open) return;
@@ -465,17 +483,19 @@ static void start_music(uint32_t from_ms) {
         return;
     }
     static int16_t skip[2 * 1024];
-    do {
+    do {  // the reader task waits for music_ready: this is the only reader now
         while (music_pump()) {
         }
         if (music_ms() < from_ms) music_fill(skip, 1024);
     } while (music_ms() < from_ms);
-    if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(music_fill) == ESP_OK) {
-        audio_on = true;
-        tpk_audio_set_volume(launcher_volume());
-    }
-    ESP_LOGI(TAG, "Music: %lu ms from %lu ms, %s", (unsigned long)music_length_ms(), (unsigned long)from_ms, audio_on ? "playing" : "no audio");
+    music_ready = true;
+    ESP_LOGI(TAG, "Music: %lu ms from %lu ms, %s", (unsigned long)music_length_ms(), (unsigned long)from_ms, audio_on ? "playing" : "no sound");
 }
+
+static char log[96], old[96];  // the log on the card: its name, and the one before
+#define SYNCED 0x4E594530u   // "NYE0": the time was fetched, at synced_at
+static RTC_NOINIT_ATTR uint32_t synced_magic, synced_at;
+static RTC_NOINIT_ATTR double   test_midnight;  // nye.txt's, through the restart
 
 // ---- New Year's Eve
 static double wall_s(void) {
@@ -514,10 +534,13 @@ static void exact_time(void) {
         }
         esp_netif_sntp_deinit();
         wifi_connection_disconnect();
+        esp_wifi_stop();
+        wifi_connection_deinit_driver();  // its RAM back
     } else {
         ESP_LOGW(TAG, "No Wi-Fi: the badge's own clock");
     }
     bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_OFF);
+    ESP_LOGI(TAG, "After the Wi-Fi: internal %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     tpk_crashlog_pause(false);
 }
 
@@ -525,7 +548,7 @@ static void exact_time(void) {
 static void music_task(void* arg) {
     (void)arg;
     for (;;) {
-        if (!music_pump()) vTaskDelay(pdMS_TO_TICKS(10));
+        if (!music_ready || !music_pump()) vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -639,7 +662,6 @@ void app_main(void) {
     const bool have_card = mount_sd_card() == ESP_OK;
     if (have_card) {
         struct stat st;
-        static char log[96], old[96];
         if (stat(APP_FILES "/set.bin", &st) == 0) data_dir = APP_FILES;
         else mkdir(OWN_FILES, 0777);
         strcpy(log, in_data_dir("log.txt")), strcpy(old, in_data_dir("log.old.txt"));
@@ -683,6 +705,43 @@ void app_main(void) {
     const bool overlay = ppa_overlay_init(560 * 208 * 4);
     if (overlay) tpk_display_set_overlay(ppa_overlay_draw, NULL);
     loading_overlay = overlay;
+    // New Year's Eve: from half an hour before midnight on, the film's countdown
+    // ends at the real midnight. Then the music waits for the film. First of
+    // all: the Wi-Fi needs internal RAM that the renderer and the sound take later
+    double midnight = 0;
+    int    new_year = 0;
+    {
+        const double now = wall_s();
+        midnight         = next_midnight(now);
+        uint32_t left, t;
+#ifndef NURDNEW_RELEASE
+        FILE* f = fopen(in_data_dir("nye.txt"), "r");  // a test: midnight is this many seconds away
+        if (f != NULL) {
+            int in = 0;
+            if (fscanf(f, "%d", &in) == 1) midnight = test_midnight = now + in;
+            fclose(f);
+            remove(in_data_dir("nye.txt"));
+        }
+#endif
+#ifndef NURDNEW_RELEASE
+        if (synced_magic == SYNCED && test_midnight > now && test_midnight < now + 1800) midnight = test_midnight;
+#endif
+        ESP_LOGI(TAG, "The clock: %.3f; the restart mark %s", now, synced_magic == SYNCED ? "is there" : "is not there");
+        new_year = story_new_year(now, midnight, 1800, &left, &t);
+        if (new_year) {
+            if (synced_magic != SYNCED || now - synced_at > 3600 || now < synced_at) {
+                // the Wi-Fi keeps internal RAM that the sound needs: fetch the time, then
+                // start again without it. The clock goes on through a restart
+                exact_time();
+                synced_magic = SYNCED, synced_at = (uint32_t)wall_s();
+                ESP_LOGI(TAG, "Starting again, without the Wi-Fi");
+                tpk_sdlog_flush(), tpk_sdlog_stop();
+                esp_restart();
+            }
+            ESP_LOGI(TAG, "The time was fetched %.0f s ago, before the restart", now - synced_at);
+            ESP_LOGI(TAG, "New Year's Eve: midnight in %.1f s", midnight - wall_s());
+        }
+    }
     // The date, for the card: what the clock says, or nothing when it was never set
     bsp_rtc_update_time();
     story_set_now((int64_t)time(NULL), 1);
@@ -703,29 +762,7 @@ void app_main(void) {
     } else {
         ESP_LOGW(TAG, "No render task on core 1: one core draws");
     }
-    // New Year's Eve: from half an hour before midnight on, the film's countdown
-    // ends at the real midnight. Then the music waits for the film
-    double midnight = 0;
-    int    new_year = 0;
-    {
-        const double now = wall_s();
-        midnight         = next_midnight(now);
-        uint32_t left, t;
-#ifndef NURDNEW_RELEASE
-        FILE* f = fopen(in_data_dir("nye.txt"), "r");  // a test: midnight is this many seconds away
-        if (f != NULL) {
-            int in = 0;
-            if (fscanf(f, "%d", &in) == 1) midnight = now + in;
-            fclose(f);
-            remove(in_data_dir("nye.txt"));
-        }
-#endif
-        new_year = story_new_year(now, midnight, 1800, &left, &t);
-        if (new_year) {
-            exact_time();
-            ESP_LOGI(TAG, "New Year's Eve: midnight in %.1f s", midnight - wall_s());
-        }
-    }
+    begin_sound();
     if (!new_year) start_music(0);
     ESP_LOGI(TAG, "Story: %lu ms", (unsigned long)story_length_ms());
 
