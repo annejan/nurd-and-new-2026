@@ -1066,7 +1066,7 @@ static void part(float x, float y, float z, float size, uint16_t colour, float s
 
 // ---- The fireworks. Each burst is a line in a table that is made once; where
 // its stars are is worked out from its age alone.
-enum { F_PEONY, F_CHRYS, F_WILLOW, F_RING, F_PALM, F_CRACKLE, F_INVADER, F_PAC, F_KINDS };
+enum { F_PEONY, F_CHRYS, F_WILLOW, F_RING, F_PALM, F_CRACKLE, F_INVADER, F_PAC, F_2027, F_KINDS };
 enum { C_RED, C_GOLD, C_GREEN, C_BLUE, C_PINK, C_CYAN, C_WHITE, C_ORANGE, C_COLOURS };
 static const float fire_c[C_COLOURS][3] = {{1, 0.22f, 0.16f}, {1, 0.72f, 0.25f}, {0.30f, 1, 0.35f}, {0.35f, 0.50f, 1}, {1, 0.32f, 0.80f}, {0.25f, 0.95f, 1}, {1, 0.96f, 0.88f}, {1, 0.48f, 0.12f}};
 typedef struct {
@@ -1102,7 +1102,7 @@ static struct {
 #define STARS 90
 static float star[STARS][4];  // a direction, and how fast
 static float life_of(int kind) {
-    static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f};
+    static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f, 3.4f};
     return l[kind];
 }
 static void add_burst(float t, float x, float y, float z, float r, int kind, int c, int c2, float light) {
@@ -1147,10 +1147,11 @@ static void fireworks_init(void) {
     // on the beats between. Two bars have a picture instead
     for (int bar = 0; bar < 8; bar++) {
         const float t = B(71 + bar);
-        static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_CHRYS, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_RED, C_GOLD};
-        static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, C_GOLD, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, C_CYAN, C_GOLD};
-        const int   flat = big[bar] == F_INVADER || big[bar] == F_PAC;
-        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? (big[bar] == F_PAC ? 1.0f : -3.0f) : 0), flat ? 19.0f : 20.0f, mz, flat ? 13.0f : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
+        static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_2027, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_GOLD, C_GOLD};
+        static const uint8_t left[8] = {C_RED, C_CYAN, C_GOLD, C_GOLD, 0, 0, 0, C_GOLD}, right[8] = {C_GREEN, C_GOLD, C_PINK, C_GOLD, 0, 0, 0, C_GOLD};
+        const int   flat = big[bar] >= F_INVADER;
+        const float fx   = big[bar] == F_PAC ? 1.0f : big[bar] == F_2027 ? 0.3f : -3.0f;
+        add_burst(t + (flat ? 0 : 0.06f), mx + (flat ? fx : 0), flat ? (big[bar] == F_2027 ? 12.5f : 19.0f) : 20.0f, mz, flat ? (big[bar] == F_2027 ? 9.5f : 13.0f) : 17.0f, big[bar], col[bar], flat ? C_WHITE : (bar * 3 + 4) % C_COLOURS, 1.0f);
         if (!flat) {
             const int k = big[bar] == F_WILLOW ? F_WILLOW : F_PEONY;
             add_burst(t, mx - 14, 18.0f, mz + 2, 12.6f, k, left[bar], C_WHITE, 0.4f);
@@ -1199,6 +1200,7 @@ static float fire_light(float t) {
 // Pictures of stars, seen from the street: a nurd's fireworks
 static const char* const invader_px[8] = {"..#.....#..", "...#...#...", "..#######..", ".##.###.##.", "###########", "#.#######.#", "#.#.....#.#", "...##.##..."};
 static const char* const pac_px[9] = {"..#####..", ".#######.", "####.####", "######...", "####.....", "######...", "#########", ".#######.", "..#####.."};
+static const char* const year_px[5] = {"###.###.###.###", "..#.#.#...#...#", "###.#.#.###..#.", "#...#.#.#....#.", "###.###.###..#."};  // 41 stars
 
 static void one_burst(const burst_t* f, float a) {
     const float life = life_of(f->kind), old = a / life;
@@ -1211,17 +1213,18 @@ static void one_burst(const burst_t* f, float a) {
         part(o[0], o[1], o[2], f->r * (0.35f + a), rgbf(0.3f + 0.7f * c[0], 0.3f + 0.7f * c[1], 0.3f + 0.7f * c[2]), 0.75f * expf(-a * 9));
         part(o[0], o[1], o[2], f->r * 0.12f, 0xFFFF, expf(-a * 12));
     }
-    if (f->kind == F_INVADER || f->kind == F_PAC) {
-        if (np > FIRE_SHOWN - 100) return;  // it fades, and new ones want the place
+    if (f->kind >= F_INVADER) {  // a picture of stars
+        if (np > FIRE_SHOWN - (f->kind == F_2027 ? 45 : 100)) return;  // it fades, and new ones want the place
         const int          shut = f->kind == F_PAC && fmodf(a, 0.45f) < 0.16f;  // he eats
-        const char* const* px = f->kind == F_PAC ? pac_px : invader_px;
-        const int          rows = f->kind == F_PAC ? 9 : 8, cols = f->kind == F_PAC ? 9 : 11;
-        const float        e = 1 - expf(-a * 3.2f), step = f->r * 2 / 11 * e, fall = 0.25f * a * a;
+        const int          year = f->kind == F_2027;  // the year: it must read within the bar, so it opens fast and falls slowly
+        const char* const* px = f->kind == F_PAC ? pac_px : year ? year_px : invader_px;
+        const int          rows = f->kind == F_PAC ? 9 : year ? 5 : 8, cols = f->kind == F_PAC ? 9 : year ? 15 : 11;
+        const float        e = 1 - expf(-a * (year ? 7.0f : 3.2f)), step = f->r * 2 / (year ? 14 : 11) * e, fall = (year ? 0.12f : 0.25f) * a * a;
         for (int r = 0; r < rows; r++)
             for (int i = 0; i < cols; i++) {
                 if (px[r][i] != '#' && !(shut && r >= 2 && r <= 6 && i > 4 && i < 9 && i + abs(r - 4) / 2 < 9)) continue;
                 const float w = 0.85f + 0.15f * sinf(a * 14 + r * 3 + i * 5);
-                part(o[0] + (i - (cols - 1) * 0.5f) * step, o[1] + ((rows - 1) * 0.5f - r) * step - fall, o[2], 0.5f + 0.6f * e, head, fade * w);
+                part(o[0] + (i - (cols - 1) * 0.5f) * step, o[1] + ((rows - 1) * 0.5f - r) * step - fall, o[2], (0.5f + 0.6f * e) * (year ? 0.8f : 1), head, fade * w);
             }
         for (int i = 0; f->kind == F_PAC && i < 3; i++)  // what he eats next
             if (a < 0.9f + i * 0.45f) part(o[0] + (6.2f + i * 2.6f - a * 2.2f) * step, o[1] - fall, o[2], 0.9f, 0xFFFF, smooth(0.2f, 0.5f, a));
