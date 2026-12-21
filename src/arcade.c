@@ -556,7 +556,7 @@ void arcade_draw(uint16_t* fb) {
         case RUN: play_field(c); break;
         case OVER:
             play_field(c);
-            box(c, 4, 8, FIELD_W - 8, 14, ARC_NAVY);
+            box(c, 1, 8, FIELD_W - 2, 14, ARC_NAVY);  // as wide as the words
             text(c, "GAME OVER", -1, 10, 2, G.steps >> 4 & 1 ? ARC_RED : ARC_PINK);
             break;
         case NAME: {
