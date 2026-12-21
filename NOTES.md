@@ -212,15 +212,155 @@ in a copy.
   `move_cat_*`), the six LEDs (`story_leds`), and the encore after the card,
   where each key is a rocket (`story_key`). At most 16 pictures over the
   scene: the card with its badge extras uses all 16.
-- The hidden flight (2.2.0): F at any time, `story_fly()`. The eye stays in
+- The hidden flight (2.2.0): F at any time (from 3.0.0 Z flies down; C is the carbide), `story_fly()`. The eye stays in
   `air[]`, boxes that overlap (`src/story.c`); `who_fly()` puts the party in
   every room at once. USB starts with the first flight only (`fly_step()`,
   `main/main.c`): a mouse turns, its buttons go ahead and back; a gamepad's
   sticks fly, its triggers climb and sink, Start lands.
+- New Year's Eve (3.0.0): from half an hour before midnight on, the app takes
+  the time from the internet (`exact_time()`, `main/main.c`: Wi-Fi only then,
+  the radio off after), the time zone from the launcher (NVS `system`, `tz`),
+  and waits with a clock so that the film's countdown ends at 00:00:00; after
+  the film the party goes on by itself. `story_new_year()` does the sums, for
+  the badge and the PC alike. A test: a file `nye.txt` with the seconds to a
+  midnight of its own, beside the story's files.
+- The arcade machine plays (branch `v3-arcade`): `src/arcade.c`. In the
+  flight, within 1.3 m of its screen and looking at it, "E: play" shows
+  (`story_at_arcade()`); E, gamepad A or a click starts the game, full screen
+  (`story_render` draws `arcade_draw` then, `story_leds` takes `arcade_leds`).
+  Esc, F, gamepad Start or B: back to the flight at the machine. A bottle runs,
+  jumps crates one or two high (from 60 game pixels a second also two low ones
+  close together), catches caps; three lives; faster to 110 game pixels a
+  second. Whole numbers, 60 steps a second: the same inputs, the same game.
+  The best five with three letters in `arcade.txt` (the app's folder; on the
+  PC `data/arcade.txt`), written to `arcade.txt.tmp` first. The machine's own
+  screen (`set.c`'s `draw_game`) is `arcade_attract()`: the same drawing, the
+  same texels as before in the film (checked byte for byte); in the flight it
+  shows the best five 5 s of every 17. Sounds: `sfx_play` (`src/sfx.h`),
+  sounded by `src/sfx.c`.
+  `desktop/story --fly ... --arcade "LETTERS"` plays a script (a letter each
+  0.1 s, `play_script`); `desktop/arcade_test.c` has the bots and writes such
+  scripts (`--script SECONDS`). The game costs 0.01 ms a picture on the PC.
+- `desktop/story --party`: full screen for the screen behind the bar, the film
+  and four minutes of party, again and again; on New Year's Eve by this PC's
+  clock. `--nye SECONDS` tries it.
+- Glass may stand east or west too (`stage_glass_t.across`): the desks' screens
+  (the row that faces the eye) and the arcade machine's screen mirror, the
+  arcade's only when it is in the picture.
+- Version 3, the night of 2026-12-20 (the human: "make it more awesome",
+  away until 07:30): four critics (film, sound, play, party) reviewed v3 on
+  the PC, a judge made four packages, each built in its own worktree and
+  checked by a second agent, merged without conflicts:
+  - The finale (`v3-finale-v`): the film fires the churn on T_DROP2's
+    downbeat (`T_CARB_FILM`; 8 puffs, 4 s of smoke); midnight is a low
+    close-up beside HOLDER from B(61) to T_MIDNIGHT + BEAT, the pop, the foam
+    and the first burst together, "2027" (font_big_hi, y 296) comes with the
+    cut to the sky; a crane from B(77.25) to B(79), up to y 6.5 on bar 78's
+    three bursts.
+  - New Year's Eve that a key cannot break (`v3-nyebugs-v`): keys in the wait
+    and the film do not start the encore; landing after the film goes to the
+    encore, not to the launcher; a late start plays at once; the party's
+    rockets on a shared 1.1 s grid of the wall clock, so badges in one room
+    fire together; the wait LEDs pulse on the wall-clock second. `--party` on
+    the PC really has the party now. `nye.txt` may be negative (a midnight
+    just past).
+  - Sound that lands (`v3-sound2-v`): the film's bangs on the beat (0 to 15 ms
+    after it, `BANG_ON_BEAT`), the duck only under young near bangs, a cork
+    you hear (5.9 dB over the music), a carbide that rings (three modes), waka
+    and march for the Pac-Man and the invader, three ticks of the dead bell,
+    the door's latch.
+  - Finding the toys (`v3-toys-v`): the card says "C: carbid!", the days line
+    says when to start it on the 31st ("start me at 23:30"), the encore's hint
+    names I, P and C; a "2027" firework in stars on the drop's seventh bar;
+    the arcade's "E: play" from 2 m and its LEDs from 4 m, harder after its
+    top speed, a 2027 banner; the bell close-ups turned east; no black void
+    under the street in the flight.
+- Measured on the badge before the four packages (7c03821, 2026-12-21,
+  unattended, fake midnight 200 s away): the restart, the wait and the film on
+  time, 28.7 fps over 300 s, 0 underruns, `BENCH sfx` 2.03 % of a core, the
+  worst second 66 ms (6.6 %).
+- Measured on the badge after the merge (2026-12-21, unattended, fake midnight
+  200 s away): the film on time, 28.7 fps over 300 s, 0 underruns, 0 PPA
+  failures, `BENCH sfx` 2.11 % of a core, the worst second 71 ms (7.1 %).
 - PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
   (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
   the cast 1.3). Stay under that: `set.bin` at most 21 MB.
+
+## The sound effects (src/sfx.c)
+
+- Made by code, no files: `src/sfx.h` (shared by every feature: `sfx_play(id,
+  delay_ms, gain, pan)`, exactly the same on every branch) and
+  `src/sfx_mix.h` (`sfx_init`, `sfx_mix`, `sfx_play_ex` with a size and a
+  seed, `SFX_KNOCK`). 32 voices; when all are in use the quietest goes. The
+  render side (one producer at a time: the task that calls `story_render`)
+  puts requests in a lock-free ring; the audio callback takes them in at the
+  start of each `sfx_mix` and starts each to the sample. 9.4 KB, in PSRAM on
+  the badge; 64 bytes of internal RAM.
+- Voices add integers into one buffer: the sum does not depend on which slot
+  a sound got, so the same requests give the same file, to the bit. The
+  bangs' low parts are made at an eighth of the rate, rockets and crackle at
+  half, and drawn straight between. The music ducks 32 % under the loudest
+  bangs; a limiter keeps the sum under 30500.
+- The effects are made 128 frames at a time (`SFX_CHUNK`) into a buffer and
+  given out from there, whatever blocks the audio side asks for: the badge's
+  512, SDL's 1024 and the WAV's 882 (50 pictures a second) give the same
+  sound, to the bit. A request's delay counts from after what is made
+  already. `--from` first mixes nothing for as many frames as put the chunks
+  where they fall from 0.
+- The film's sounds come from the burst list and the time (`sounds()`,
+  `src/story.c`): each picture queues what starts from the last picture's
+  time to 120 ms past its own, with the exact delay. A jump in time queues
+  nothing of before it. The camera at the burst's time hears it: pan from
+  where it is in the picture, loudness and delay from the distance, the sky
+  taken four times as far as it looks (`SKY_SCALE`): a bang comes 0.3 to 0.4 s
+  after the flash, those over the houses across the road 0.4 to 0.55 s, the
+  card's 0.7 s. Rockets that go up within 0.25 s of each other: only the
+  largest whistles. The encore's and the flight's rockets: once each
+  (`burst_t.heard`). Indoors in the flight: muffled. The nine TOKs knock.
+- `desktop/story --sfx-wav out.wav` (the effects alone) and `--mix-wav`
+  (music and effects as the badge mixes them): the film stepped at 50 pictures
+  a second, mixed offline; `--keys`, `--fly` and `--party` work with them.
+  Twice the same file, and a render from 100 s on is the same as that span of
+  one from 0. `STORY_SOUNDS=1` prints every sound queued and every burst's
+  flash and bang. `ffmpeg -i video -ss 108 -t 32 -i mix.wav ...` for a clip.
+- Cost: the whole film's effects 105 us a second of sound on this PC (Ryzen AI
+  7 PRO 350), 0.67 ms in the busiest second (129 s); 10 million x86
+  instructions a second there (callgrind), 2.4 million on average. The badge
+  logs its own: `BENCH sfx` (us a second of sound, the worst second).
+
+## New Year's Eve the Dutch way (branch v3-carbide)
+
+The human, 2026-12-21: "yes but no cat sneaking oliebollen . . that's a bit
+much . . yes for CARBID". So no cat at the bowl.
+
+- Three new actors in `crew.bin` (`tools/space/crew.py`, after the cat, in the
+  strip of the texture at y 224 that was empty): `BOWL`, eight oliebollen in a
+  blue enamel bowl 0.25 m across (364 vertices at its finest); `BUBBLY`, a
+  green bottle with gold foil whose cork is a bone of its own; `CHURN`, a milk
+  churn on its side with a red ball in its mouth, also a bone. The eleven old
+  actors are byte for byte the same; the file went from 1 008 300 to
+  1 054 696 bytes. `desktop/castview --thing bowl|bubbly|churn`, `--move pop`.
+- The bowl stands at the bar's east end (`BOWL_X`, `src/story.c`) in the bar
+  shots from B(49), the crates' shots and the flight.
+- `HOLDER` (N_TALL) has the bubbly from the walk out on and pops it at
+  `T_MIDNIGHT` (`move_pop`, `src/moves.c`): the cork flies (its bone moved by
+  hand after `crew_add`, as `pack_down` does), foam sprays for a second and
+  drips (`foam()`), `SFX_POP` is sent 0.6 s ahead (`film_sounds`).
+- The churn lies in the street from the countdown on. C fires it ("C for carbid", the human) in the
+  encore (no rocket on C any more) and in the flight (`story_key` takes C
+  while flying; `main/main.c` passes it): a flash that lights the street and
+  blooms, 14 particles of smoke that roll and hang 9 s, the ball bounces 18 m
+  down the street, the picture shakes for a second, the LEDs go white then
+  orange, `SFX_CARBIDE`. Again after `CARB_RELOAD` (3 s). In the encore the
+  camera looks down at it for 5 s, the ground being at the picture's edge.
+- The smoke and the foam take their particles from the snow, not from the
+  fireworks: `snow(t, less)`.
+- Cost on this PC, quickest of three `--bench`: the film 0.442 to 0.445 ms;
+  the bar shots (89.7 to 94.9 s) 0.548 to 0.565; midnight (112 to 115.5 s)
+  0.431 to 0.436; the encore after a B 0.408 to 0.475 (`--bench --keys qb`).
+  At 70 times: +1.2 ms in the bar shots, +0.4 at midnight, +4.6 for the 5 s
+  after a carbide shot.
 
 ## Who owns which file
 
@@ -231,6 +371,8 @@ in a copy.
 | The song | `tools/space/song.py`; `src/story_song.h`; `data/takes/`, `data/story/music.wav`, `music.flac` |
 | The look | `tools/fonts/`, `tools/font2c.py`, `tools/img2ov.py`, `src/font_*.h`, `src/text.c`, `src/text.h`; `data/story/logo.ov`, `title.ov`; `tools/look.py`, `data/look/`; `metadata/icon*.png`; `data/preview/look-*` |
 | The story | `src/story.c`, `story.h`; `desktop/story.c`; `data/preview/story-*` |
+| The sound effects | `src/sfx.c`, `src/sfx_mix.h`; `src/sfx.h` (shared, never changed) |
+| The arcade | `src/arcade.c`, `arcade.h`; `desktop/arcade_test.c` |
 | The badge (later) | `main/`, `Makefile`, `metadata/`, `sdkconfigs/` |
 
 `tools/space/places.py`, `src/places.h`, `src/stage.c`, `src/stage.h`,
@@ -411,3 +553,27 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
 - A store app that brings its data: the files come to the app's own folder, so
   look there first. Test that layout before the pull request. Source: 2.1.0.
   Badge: yes. Belongs: packaging.md.
+- Sound that follows a film made of time only: queue each picture what starts
+  in [last picture + lookahead, this picture + lookahead) with its exact delay,
+  mix with integer sums, and reset nothing but on a jump. Then an offline
+  render at a fixed picture rate is the same to the bit twice and from any
+  start, if the effects are made in chunks of their own and not in the
+  caller's blocks (a short block made the bangs' slow points run on past its
+  end: 882-frame blocks gave bangs 0.7 % fast with a step each 20 ms). Two
+  traps found by numbers, not ears: envelopes that decay by
+  multiplying go into denormal floats and cost 10 times more (flush them per
+  block), and `fmaxf`, `fminf` and `lrintf` without -ffast-math are calls into
+  libm. Source: `src/sfx.c`, callgrind. Badge: not yet measured (`BENCH sfx`).
+  Belongs: audio.md.
+- FAT on the badge does not rename onto a name that exists (FatFs
+  `f_rename` gives FR_EXIST), so "write a temp file, rename it over the old
+  one" is not atomic there: rename, and if that fails remove and rename, and
+  on reading take the `.tmp` when the real file is missing. Source:
+  `save_scores`, `src/arcade.c`. Badge: not yet tried. Belongs: storage.md.
+- A 3 x 5 pixel font: M, N and W need 4 or 5 dots of width, else "GAME OVER"
+  reads "GAHE OUER" and "NEW" "NEH". Look at the picture, not the bitmap.
+  Source: `glyph`, `src/arcade.c`. Badge: no. Belongs: display.md.
+- Thin additive smoke in RGB565 turns green: at a low strength the 6 bits of
+  green outlast the 5 of red and blue. Give such a colour less green than
+  grey (0.84, 0.75, 0.87). Source: the carbide's smoke, `src/story.c`. Badge:
+  no. Belongs: display.md.

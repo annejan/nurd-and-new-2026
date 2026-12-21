@@ -729,7 +729,9 @@ static void actor_item(core_t* k, const stage_actor_t* a, const float* glass, in
     const stage_light_t* L  = &S.f->light;
     const float          s = sinf(a->yaw), c = cosf(a->yaw);
     const float          Y[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
-    const float          mid[3]  = {a->pos[0], a->pos[1] + a->centre, glass ? 2 * *glass - a->pos[2] : a->pos[2]};
+    const int            ax      = S.glass && S.glass->across ? 0 : 2;  // the axis the mirror turns
+    float                mid[3]  = {a->pos[0], a->pos[1] + a->centre, a->pos[2]};
+    if (glass) mid[ax] = 2 * *glass - mid[ax];
     float                z;
     const int            seen = in_sight(mid, a->radius, &z);
     const int            dark = S.f->set->shadow > 0.02f && a->shadow && !glass && !dim;
@@ -767,8 +769,8 @@ static void actor_item(core_t* k, const stage_actor_t* a, const float* glass, in
             }
             b->f0 = 0.35f * f + 64;
             if (glass) {  // the light is the real one's
-                for (int j = 0; j < 4; j++) W[2][j] = -W[2][j];
-                W[2][3] += 2 * *glass;
+                for (int j = 0; j < 4; j++) W[ax][j] = -W[ax][j];
+                W[ax][3] += 2 * *glass;
             }
             for (int r = 0; r < 3; r++) {
                 for (int j = 0; j < 3; j++) b->m[r][j] = S.P[r][0] * W[0][j] + S.P[r][1] * W[1][j] + S.P[r][2] * W[2][j];
@@ -1260,7 +1262,9 @@ DRAW(draw_pane, K_GLASS, 0)
 // What tells the eye that there is glass: pale streaks on it, which move when
 // the camera does, half as fast as what is on the glass
 static HOT void sheen(core_t* k, int tx0, int ty0) {
-    const float    sx = 1.0f / (S.f->cam.focal * HALF_W), gap = S.glass->z - S.f->cam.pos[2], most = S.glass->sheen * 32;
+    const int      ax = S.glass->across ? 0 : 2, along = S.glass->across ? 2 : 0;  // through the plane, along it
+    const float    sx = 1.0f / (S.f->cam.focal * HALF_W), gap = S.glass->z - S.f->cam.pos[ax], most = S.glass->sheen * 32;
+    const float    period = S.glass->period > 0 ? S.glass->period : 1.55f;
     const uint32_t pale = (0xDF1Eu | 0xDF1Eu << 16) & NIGHT;
     for (int y = 0; y < TILE_H; y++) {
         const int32_t* g  = k->gdepth + y * TILE_W;
@@ -1270,12 +1274,12 @@ static HOT void sheen(core_t* k, int tx0, int ty0) {
             int seen = 0;
             for (int i = 0; i < 8; i++) seen |= g[x + i] != NO_GLASS;
             if (!seen) continue;
-            const float u  = ((float)(tx0 + x) + 4 - HALF_W) * sx, dz = S.R[0][2] * u + S.R[1][2] * v + S.R[2][2];
-            if (dz < 0.02f) continue;
-            const float dx = (S.R[0][0] * u + S.R[1][0] * v + S.R[2][0]) / dz, dy = (S.R[0][1] * u + S.R[1][1] * v + S.R[2][1]) / dz;
+            const float u  = ((float)(tx0 + x) + 4 - HALF_W) * sx, dn = S.R[0][ax] * u + S.R[1][ax] * v + S.R[2][ax];
+            if (dn * gap < 0.02f * fabsf(gap)) continue;
+            const float dx = (S.R[0][along] * u + S.R[1][along] * v + S.R[2][along]) / dn, dy = (S.R[0][1] * u + S.R[1][1] * v + S.R[2][1]) / dn;
             // across the streaks, in metres: where the eye looks through the glass, and which way
-            const float at = S.f->cam.pos[0] * 0.5f + dx * gap - (S.f->cam.pos[1] * 0.5f + dy * gap) * 0.55f + 64;
-            const float q  = at * (1 / 1.55f), f = q - (float)(int)q;
+            const float at = S.f->cam.pos[along] * 0.5f + dx * gap - (S.f->cam.pos[1] * 0.5f + dy * gap) * 0.55f + 64;
+            const float q  = at * (1 / period), f = q - (float)(int)q;
             const float s1 = 1 - fabsf(f - 0.32f) * (1 / 0.16f), s2 = 1 - fabsf(f - 0.60f) * (1 / 0.05f);
             const float s  = maxf(maxf(s1, s2 * 0.7f), 0.0f);
             const float am = minf(s * 1.6f, 1) * most;
@@ -1651,7 +1655,8 @@ void stage_draw(uint16_t* fb, const stage_frame_t* f) {
     if (!S.ready) return;
     S.fb = fb, S.f = f;
     S.wet = f->wet != NULL && f->wet->amount > 0.01f && S.puddles != NULL && f->cam.pos[1] > 0.1f ? f->wet : NULL;
-    S.glass = f->glass != NULL && f->cam.pos[2] < f->glass->z - 0.05f && S.core[0].gdepth && S.core[0].gcolour && S.core[1].gdepth && S.core[1].gcolour ? f->glass : NULL;
+    const float before = f->glass == NULL ? 0 : f->glass->across ? (f->cam.pos[0] - f->glass->z) * f->glass->facing : f->glass->z - f->cam.pos[2];  // the eye on the side it faces
+    S.glass = f->glass != NULL && before > 0.05f && S.core[0].gdepth && S.core[0].gcolour && S.core[1].gdepth && S.core[1].gcolour ? f->glass : NULL;
     S.w = f->w > 0 && f->w < DEMO_W ? f->w : DEMO_W, S.h = f->h > 0 && f->h < DEMO_H ? f->h : DEMO_H;
     S.half_w = S.w / 2.0f, S.half_h = S.h / 2.0f;
     const float sy = sinf(f->cam.yaw), cy = cosf(f->cam.yaw), sp = sinf(f->cam.pitch), cp = cosf(f->cam.pitch);

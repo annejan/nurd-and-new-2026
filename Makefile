@@ -12,7 +12,7 @@ PORT ?= /dev/ttyACM0
 # Application metadata
 APP_SLUG ?= com.annejan.nurdandnew2026
 APP_TITLE ?= NURD AND NEW 2026
-APP_REVISION ?= 5
+APP_REVISION ?= 6
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters

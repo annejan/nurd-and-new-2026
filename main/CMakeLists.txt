@@ -8,10 +8,12 @@ idf_component_register(
 		"../src/text.c"
 		"../src/overlay.c"
 		"../src/music.c"
+		"../src/sfx.c"
 		"../src/story.c"
 		"../src/set.c"
 		"../src/crew.c"
 		"../src/moves.c"
+		"../src/arcade.c"
 		"ppa_overlay.c"
 	PRIV_REQUIRES
 		esp_app_format
@@ -25,6 +27,9 @@ idf_component_register(
 		esp_driver_ppa
 		tpk_sdlog
 		tpk_crashlog
+		esp_wifi
+		esp_netif
+		tanmatsu-wifi
 	INCLUDE_DIRS
 		"."
 		"../src"
@@ -36,6 +41,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE RENDER_PROBE)
 # The renderer: float math without errno or strict IEEE order, so floorf,
 # ceilf, sqrtf and fminf are instructions, not library calls
 set_source_files_properties("../src/stage.c" "../src/story.c" "../src/set.c" "../src/crew.c" "../src/moves.c" PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only")
+# The sound effects: in the audio task, every block; no library calls for fabsf and expf
+set_source_files_properties("../src/sfx.c" PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math;-fno-finite-math-only")
 
 # The 3D picture's size: NURDNEW_W and NURDNEW_H in the environment at
 # build time (default 400x240, which the PPA scales 2x to the panel)

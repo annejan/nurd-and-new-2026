@@ -47,8 +47,30 @@ int  story_flying(void);
 // the right, up, turn right, look up
 void story_fly_look(float yaw, float pitch);  // at once, radians: a mouse
 void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float turn, float look);
+// Flying, near the arcade machine and looking at its screen: "E: play" shows,
+// and arcade_start() (src/arcade.h) plays its game. While it plays,
+// story_render() draws the game and story_leds() its lights
+int story_at_arcade(void);
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
+// New Year's Eve: before the film starts, so that its countdown ends at the
+// real midnight. While ms_left > 0 (to midnight, from the wall clock),
+// story_render() shows the street at night, story_overlay() a clock that
+// counts down to 2027 (t_ms: this wait's own clock) and story_leds() a pulse on
+// each wall second. 0: done. Midnight is at T_MIDNIGHT of the film.
+void     story_wait_ms(uint32_t ms_left);
+float    story_midnight_s(void);
+uint32_t story_card_ms(void);  // the end card, where the encore starts
+// After the film, the encore with a rocket every 1.1 s by itself, counted from
+// the first call's t_ms (later calls change nothing while it plays), so that
+// badges with the same clock fire together
+void story_party(uint32_t t_ms);
+void story_party_stop(void);  // and back to the film
+// Where New Year's Eve stands at `now` (seconds since 1970, with fractions),
+// for a midnight at `midnight`: 1 wait (*left: whole seconds to midnight), 2
+// the film (*t_ms), 3 the party after it (*t_ms), 0 not near midnight: more
+// than `before` seconds before it, or an hour after
+int story_new_year(double now, double midnight, double before, uint32_t* left, uint32_t* t_ms);
 // The words, at OV_W x OV_H (src/overlay.h)
 void story_overlay(struct ov_frame_s* f, uint32_t t_ms);

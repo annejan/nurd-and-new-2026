@@ -361,6 +361,9 @@ static void m_robot(pose_t* p, int who, float t) {
 static void m_cheer(pose_t* p, int who, float t) {
     move_cheer(p, who, beats);
 }
+static void m_pop(pose_t* p, int who, float t) {  // t from the pop
+    move_pop(p, who, t);
+}
 static void m_count(pose_t* p, int who, float t) {
     move_count(p, who, t);
 }
@@ -418,6 +421,7 @@ static const move_t moves[] = {
     {"robot", m_robot, .t = 0.30f, .gap = 0.90f, .el = 8, .party = 1},
     {"cheer", m_cheer, .t = 0.25f, .gap = 0.90f, .el = 8, .party = 1},
     {"count", m_count, .t = 0.10f, .gap = 0.90f, .el = 8, .party = 1},
+    {"pop", m_pop, .t = -0.6f, .gap = 0.90f, .az = 35, .el = 10, .three = {-0.6f, 0.15f, 0.6f}, .one = N_PHONES, .party = 1},
     {"look_up", m_look_up, .t = 0.6f, .gap = 0.80f, .el = 8, .party = 1},
     {"startle", m_startle, .t = 0.5f, .gap = 0.80f, .el = 8},
     {"cat-sit", m_cat_sit, .t = 1.5f, .az = 30, .el = 12, .three = {1.5f, 2.95f, 6.5f}, .one = CAT},
@@ -661,6 +665,7 @@ typedef struct {
     float look[3];   // at what all of them look
     float yaw;       // the cat's
     int   sill;      // under the cat
+    int   thing;     // BOWL, BUBBLY or CHURN alone, close; 0: none
 } view_t;
 
 static uint16_t fb[DEMO_W * DEMO_H];
@@ -703,6 +708,25 @@ static void picture(const view_t* v) {
         if (v->looks) pose_look(&p, i, x, high, z, 0, v->look, 1);
         crew_add(i, x, high, z, 0, &p);
     }
+    if (m->pose == m_pop)  // the bottle in each right hand
+        for (int i = 0; i < PEOPLE && v->place == NULL; i++) {
+            if (v->who != -1 && i != v->who) continue;
+            float x, z, a[3], grip[3];
+            spot(v, i, &x, &z);
+            move_pop_bottle(i, v->t, NULL, a);
+            crew_point(i, B_FORE_R, crew_bone(i, B_MATE), grip);
+            pose_t q;
+            memset(&q, 0, sizeof(q));
+            q.j[BUB_ROOT].a[0] = acosf(a[1]);
+            if (v->t >= 0) q.scale[BUB_CORK] = 0.001f;
+            if (i == v->who || i == 0) crew_add(BUBBLY, grip[0], grip[1], grip[2], atan2f(a[0], a[2]), &q);  // one of them: each actor once
+        }
+    if (v->thing) {  // alone, close, turned v->yaw
+        stage_actor_t* const* all;
+        crew_add(v->thing, 0, 0, 0, v->yaw, NULL);
+        crew_actors(&all);
+        mid[1] = all[0]->centre, wide = all[0]->radius;
+    }
     if (alone && v->place == NULL) {
         pose_t p;
         const float y = v->sill ? SILL_H : 0;
@@ -716,7 +740,7 @@ static void picture(const view_t* v) {
         crew_add(CAT, 0, y, 0, v->yaw, &p);
         mid[1] = y + 0.14f;
     }
-    if (v->who < 0) wide = (cols - 1) * m->gap * 0.5f + 0.75f;
+    if (v->who < 0 && !v->thing) wide = (cols - 1) * m->gap * 0.5f + 0.75f;
     if (v->door_on) crew_add(DOOR, hinge_w[0], 0, hinge_w[1], v->door, NULL);
     if (v->door_on) {  // the wall round the doorway
         const float th = 2 * hinge_w[1];
@@ -740,8 +764,8 @@ static void picture(const view_t* v) {
         // far enough for all of them, a little from above
         if (focal <= 0) focal = v->who < 0 ? 1.5f : 1.7f;
         const int   rows = v->who < 0 ? (PEOPLE + cols - 1) / cols : 1;
-        const float need = alone ? 0.32f : v->who < 0 ? maxf(wide, rows * 1.6f * DEMO_W / DEMO_H * 0.5f) : 1.6f;
-        const float d = v->far > 0 ? v->far : need * focal * 1.04f + (rows - 1) * 1.2f, az = (v->who >= 0 && m->az1 != 0 ? m->az1 : m->az) * PI / 180, el = (v->far > 0 ? 5 : m->el) * PI / 180;
+        const float need = v->thing ? wide * 1.5f : alone ? 0.32f : v->who < 0 ? maxf(wide, rows * 1.6f * DEMO_W / DEMO_H * 0.5f) : 1.6f;
+        const float d = v->far > 0 ? v->far : need * focal * 1.04f + (rows - 1) * 1.2f, az = (v->who >= 0 && m->az1 != 0 ? m->az1 : m->az) * PI / 180, el = (v->thing ? 30 : v->far > 0 ? 5 : m->el) * PI / 180;
         pos[0] = at[0] + d * sinf(az) * cosf(el), pos[1] = at[1] + d * sinf(el), pos[2] = at[2] + d * cosf(az) * cosf(el);
     }
     const float dx = at[0] - pos[0], dy = at[1] - pos[1], dz = at[2] - pos[2];
@@ -850,6 +874,17 @@ static int sheet(const char* dir, view_t v) {
         snprintf(path, sizeof(path), "%s/cast-door%s.ppm", dir, side ? "-room" : "");
         bad |= strip_write(path, 3);
     }
+    // the bowl, the bubbly and the churn, close
+    v.door_on = v.has_cam = 0, v.focal = 1.6f, v.who = -2, v.yaw = 0.6f;
+    static const int things[3] = {BOWL, BUBBLY, CHURN};
+    for (int k = 0; k < 3; k++) {
+        v.thing = things[k], v.yaw = k == 2 ? -2.2f : 0.6f;
+        picture(&v);
+        strip_put(k, 3);
+    }
+    v.thing = 0, v.yaw = 0;
+    snprintf(path, sizeof(path), "%s/cast-things.ppm", dir);
+    bad |= strip_write(path, 3);
     // at their places
     v.door_on = v.has_cam = 0, v.focal = 0;
     for (int i = 0; i < PLACES; i++) {
@@ -1030,6 +1065,11 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--look") == 0 && more) v.looks = sscanf(argv[++i], "%f,%f,%f", &v.look[0], &v.look[1], &v.look[2]) == 3;
         else if (strcmp(argv[i], "--yaw") == 0 && more) v.yaw = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--sill") == 0) v.sill = 1;
+        else if (strcmp(argv[i], "--thing") == 0 && more) {  // bowl, bubbly or churn
+            const char* t = argv[++i];
+            v.thing = strcmp(t, "bowl") == 0 ? BOWL : strcmp(t, "bubbly") == 0 ? BUBBLY : strcmp(t, "churn") == 0 ? CHURN : 0, v.who = -2;
+            if (!v.thing) return fprintf(stderr, "no thing %s\n", t), 1;
+        }
         else if (strcmp(argv[i], "--street") == 0) v.street = 1;
         else if (strcmp(argv[i], "--hat") == 0) v.hat = 1;
         else if (strcmp(argv[i], "--mate") == 0) v.mate = 1;

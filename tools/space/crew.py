@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 # SPDX-License-Identifier: MIT
 """Makes those who move in the story: eight nurds, the front door's leaf, a
-loose bottle of mate and the space's cat, from tubes, balls and boxes, each part stiff on one bone.
+loose bottle of mate, the space's cat, a bowl of oliebollen, a bottle of
+bubbly and a milk churn for carbide, from tubes, balls and boxes, each part stiff on one bone.
 
     python3 tools/space/crew.py data/story/crew.bin [texture.png]
 
@@ -312,6 +313,63 @@ cell("cat_ear", 24, 24, cat_ear, edge=2, fine=4, at=(368, 144))
 cell("cat_fur", 16, 16, plain(FUR, 0.05), at=(312, 168))
 cell("cat_white", 16, 16, plain(CAT_WHITE, 0.03), at=(328, 168))
 FACE_CELLS.add("cat_face")
+
+
+# New Year's Eve, the Dutch way: oliebollen, a bottle of bubbly, a churn for carbide. In the
+# strip under all the rest, so that nothing else moves
+
+
+def oliebol(u, v):
+    """Dark golden and lumpy, a few raisins, powdered sugar on top (v 0 is the top)."""
+    c = plain("b06a24", 0.10)(u, v)
+    c = c * (0.86 + 0.14 * np.sin(u * 2 * np.pi * 3 + np.sin(v * 9) * 2) * np.sin(v * 7 + u * 5))[..., None]  # the lumps
+    c = mix(c, rgb("5e3010"), np.clip((v - 0.72) / 0.28, 0, 1) * 0.6)  # darker underneath
+    for k in range(9):  # raisins: the same nine round each ball, which nobody counts
+        cu, cv = rng.random(), 0.25 + 0.6 * rng.random()
+        du = np.minimum(np.abs(u - cu), 1 - np.abs(u - cu))
+        c = mix(c, rgb("2a120c"), np.hypot(du / 0.045, (v - cv) / 0.07) < 1)
+    sugar = np.clip((0.42 - v) / 0.22, 0, 1) * (rng.random(u.shape) > 0.35)
+    return mix(c, rgb("f6f2ea"), sugar * 0.9)
+
+
+def bowl_paint(u, v):
+    """Blue enamel, a white rim; the top (v 0) is the paper napkin the bollen lie on."""
+    c = plain("2858a8", 0.04)(u, v)
+    c = mix(c, rgb("f4f0e6"), (v > 0.30) & (v < 0.40))  # the rim
+    c = mix(c, rgb("183c78"), v > 0.92)  # its foot
+    return mix(c, rgb("ece4d0") * (0.9 + 0.1 * np.sin(u * 60)[..., None]), v < 0.30)
+
+
+def bubbly_paint(u, v):
+    """Dark green glass, gold foil over the neck, a cream label; v 0 is the cork's end."""
+    c = plain("1e5a2c", 0.04)(u, v)
+    c = mix(c, rgb("5aa86a"), np.clip(1 - np.abs(u - 0.38) / 0.05, 0, 1) * 0.8)  # the shine
+    c = mix(c, rgb("d8b040") * (0.85 + 0.15 * np.sin(u * 90 + v * 30))[..., None], v < 0.26)
+    c = mix(c, rgb("f2e8c8"), (v > 0.56) & (v < 0.84) & (np.abs(u - 0.5) < 0.30))
+    c = mix(c, rgb("c09030"), (np.abs(v - 0.62) < 0.02) & (np.abs(u - 0.5) < 0.30))
+    return mix(c, rgb("8a1c24"), (np.abs(v - 0.72) < 0.05) & (np.abs(u - 0.5) < 0.08))  # a seal of its own
+
+
+def churn_paint(u, v):
+    """Old galvanised steel: rings at the base and the shoulder, streaks, a little rust. v 0 is the mouth."""
+    c = plain("aeb4bc", 0.06)(u, v)
+    c = c * (0.92 + 0.08 * np.sin(u * 2 * np.pi * 9))[..., None]
+    c = mix(c, rgb("6c727c"), (np.abs(v - 0.96) < 0.03) | (np.abs(v - 0.40) < 0.02) | (v < 0.06))
+    c = mix(c, rgb("7c5236"), (rng.random(u.shape) > 0.985) * 0.7)
+    return mix(c, rgb("d8dce2"), np.clip(1 - np.abs(u - 0.30) / 0.04, 0, 1) * 0.5)
+
+
+def ball_paint(u, v):  # red, a white band round it
+    c = plain("d8302a", 0.04)(u, v)
+    return mix(c, rgb("f4efe6"), np.abs(v - 0.5) < 0.09)
+
+
+cell("oliebol", 48, 24, oliebol, edge=2, fine=2, at=(80, 224))
+cell("bowl", 32, 24, bowl_paint, edge=2, at=(128, 224))
+cell("bubbly", 32, 32, bubbly_paint, edge=2, fine=2, at=(160, 224))
+cell("cork", 16, 16, plain("c8a070", 0.06), at=(192, 224))
+cell("churn", 64, 32, churn_paint, edge=2, fine=2, at=(208, 224))
+cell("ball", 32, 32, ball_paint, edge=2, fine=2, at=(272, 224))
 print("texture used to row", cursor[1] + cursor[2])
 
 # ---------------------------------------------------------------- bodies
@@ -747,6 +805,59 @@ def cat(name, q):
     return b
 
 
+def bowl(name, q):
+    """A bowl of eight oliebollen on the bar: 0.25 m across. Its foot on y = 0.
+    The napkin closes the bowl at its rim: the bollen stand in it."""
+    b = Body(name, q)
+    b.bone("root", None, (0, 0, 0))
+    b.tube("root", [(0, .002, 0, .070), (0, .022, 0, .104), (0, .045, 0, .122), (0, .056, 0, .125)], "bowl", 10, 0)
+    r = np.random.default_rng(11)  # its own: the texture's stays as it was
+    spots = [(.068 * np.sin(a), .060, .068 * np.cos(a)) for a in np.arange(6) * np.pi / 3 + .3] + [(-.022, .096, .012), (.030, .092, -.018)]
+    for x, y, z in spots:
+        k = .031 + .006 * r.random()
+        lean = (r.random() - .5) * .5, (r.random() - .5) * .5
+        b.ball("root", (x, y, z), (k * (1 + .08 * r.random()), k * (.86 + .1 * r.random()), k * (1 + .08 * r.random())), "oliebol", 7, 4, small=True,
+               axis=(lean[0], 1, lean[1]), side=(np.cos(lean[0] * 9), 0, np.sin(lean[0] * 9)))
+    if q == 1.0:
+        assert sum(len(v) for v in b.v) < 400
+    return b
+
+
+BUBBLY_CORK = .20  # the cork's bone over the hand's middle
+
+
+def bubbly(name, q):
+    """A bottle of bubbly, 0.30 m: dark green glass, gold foil. Its origin is
+    where a hand holds it, 0.10 m over its base; its cork is a bone of its own,
+    BUBBLY_CORK higher, that the story sends flying."""
+    b = Body(name, q)
+    b.bone("root", None, (0, 0, 0))
+    b.bone("cork", "root", (0, BUBBLY_CORK, 0))
+    b.tube("root", [(0, -.098, 0, .044), (0, .075, 0, .045), (0, .115, 0, .026), (0, .135, 0, .017), (0, .185, 0, .016), (0, .196, 0, .019)], "bubbly", 8, 0)
+    b.tube("cork", [(0, .194, 0, .0135), (0, .214, 0, .0165), (0, .224, 0, .012)], "cork", 6, 1)
+    return b
+
+
+CHURN_MID = .165  # the axis over the street: it lies on its side
+
+
+def churn(name, q):
+    """A milk churn on its side, 0.5 m long, its mouth to +z, a ball stuck in
+    it: carbidschieten. The origin is on the street under its middle. The ball
+    is a bone of its own, at the mouth."""
+    b = Body(name, q)
+    y = CHURN_MID
+    b.bone("root", None, (0, 0, 0))
+    b.bone("lid", "root", (0, y, .25))
+    b.tube("root", [(0, y, -.25, .150), (0, y, -.235, .165), (0, y, .05, .165), (0, y, .11, .150), (0, y, .17, .100), (0, y, .215, .100), (0, y, .225, .118), (0, y, .25, .118)],
+           "churn", 12, 0, side=(0, 1, 0))
+    if q > 0.4:
+        for s in (-1, 1):  # the handles, one on each side
+            b.tube("root", [(s * .150, y, .02, .011), (s * .195, y, .04, .011), (s * .195, y, .10, .011), (s * .140, y, .125, .011)], "churn", 5, 0, side=(0, 1, 0))
+    b.ball("lid", (0, y, .25), (.10, .10, .10), "ball", 10, 6, axis=(0, 0, 1), small=True)
+    return b
+
+
 #  0 the one who arrives; the others by what tells them apart
 CREW = [
     ("new", dict(top="coat", kind="coat", legs="denim", shoes="brown", hair=("short", "hairbrown"), pack=True, scarf=True, slim=.97)),
@@ -760,6 +871,7 @@ CREW = [
 ]
 makers = [(n_, lambda q, n_=n_, i=i, k=k: person(n_, q, i, **k)) for i, (n_, k) in enumerate(CREW)]
 makers += [("door", lambda q: door("door", q)), ("bottle", lambda q: bottle("bottle", q)), ("cat", lambda q: cat("cat", q))]
+makers += [("bowl", lambda q: bowl("bowl", q)), ("bubbly", lambda q: bubbly("bubbly", q)), ("churn", lambda q: churn("churn", q))]
 
 if __name__ == "__main__":
     blob = bytearray()

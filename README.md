@@ -24,12 +24,30 @@ Watch it live on the badge: <https://youtu.be/-QjLJ6drFfU>
 - The badge's six LEDs play along: the knocks, the rainbow bar, the countdown,
   the fireworks.
 - The card counts the days that are left. Press keys there: every key is a
-  rocket.
+  rocket. C: carbid. On New Year's Eve start it after 23:30: every badge
+  counts down to the real midnight together.
 - About 29 pictures a second on the badge, with the renderer of the PonyCamp
   demo 2027 (`src/stage.c`): both cores, tiles
   in internal RAM. The picture is 400x240 or 320x192; the PPA scales it to the
   800x480 panel and puts the words on top at full resolution.
 - A song made with ACE-Step 1.5, streamed from the SD card (IMA ADPCM).
+
+## New in 3.0.0
+
+- On New Year's Eve, start it between 23:30 and midnight. The badge gets the
+  time over Wi-Fi, waits with a clock and starts the film so that the
+  countdown ends at the real midnight. Every badge in the room does the same.
+  After midnight the badges fire party rockets together.
+- Fireworks you can hear: whistles, bangs on the beat, crackle. Also the
+  doorbell, the door latch, the knocks, the cork of the bubbly.
+- Carbide: it goes off in the film, and C fires it yourself.
+- Oliebollen on the bar, the bubbly in close-up at midnight, a camera over the
+  roof and "2027" in fireworks.
+- The desk screens and the arcade mirror the room.
+- The arcade machine is a game. Press F to fly, go to the machine, press E.
+  Arrows and space to play, Esc back to the flight. The high scores stay on
+  the card.
+- `./desktop/story --party`: the party, full screen, for the screen at the bar.
 
 ## Build
 

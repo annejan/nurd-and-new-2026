@@ -18,7 +18,7 @@ stage.o: ../src/stage.c $(HDRS)
 	$(CC) $(CFLAGS) $(FAST) -c -o $@ $<
 
 # a look at the set alone (tools/space: scene.py, bake.py, pack.py)
-setview: setview.c ../src/set.c ../src/meter.c stage.o $(HDRS)
+setview: setview.c ../src/set.c ../src/arcade.c ../src/sfx.c ../src/meter.c stage.o $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 # a look at the cast alone (tools/space/crew.py)
@@ -26,7 +26,7 @@ castview: castview.c ../src/crew.c ../src/moves.c ../src/meter.c stage.o $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 # the story
-story: story.c ../src/story.c ../src/set.c ../src/crew.c ../src/moves.c ../src/meter.c ../src/text.c ../src/overlay.c ../src/music.c stage.o $(HDRS)
+story: story.c ../src/story.c ../src/set.c ../src/arcade.c ../src/crew.c ../src/moves.c ../src/meter.c ../src/text.c ../src/overlay.c ../src/music.c ../src/sfx.c stage.o $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 clean:
