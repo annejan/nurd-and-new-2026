@@ -173,6 +173,20 @@ void move_count(pose_t* p, int who, float n);
 void move_look_up(pose_t* p, int who, float t);  // at the fireworks; points now and then
 void move_startle(pose_t* p, int who, float t);  // "what was that?"
 
+// Pops a bottle of bubbly (BUBBLY in crew.h) at u = 0, u in seconds. It holds
+// it in the right hand before its chest, the neck up and away, the left thumb
+// at the cork (from MOVE_POP_READY on); at 0 the cork flies and the left fist
+// goes up; for a second it sprays, the bottle swinging up and from side to
+// side; from MOVE_POP_HIGH on it holds the bottle high. Mix to it and from it
+// with pose_mix: in from MOVE_POP_READY - 0.5, out after MOVE_POP_HIGH.
+#define MOVE_POP_READY (-1.2f)
+#define MOVE_POP_HIGH  1.4f
+void move_pop(pose_t* p, int who, float u);
+// The bottle in that pose: where the right hand holds it and the way its neck
+// points (length 1), as the actor has them: x to its right, y up from where it
+// stands, z before it. grip may be NULL: the way alone
+void move_pop_bottle(int who, float u, float grip[3], float axis[3]);
+
 // Turns the head of any pose to a point of the world; k: 0 not, 1 all the way
 // (let it rise and fall in 0.3 s or more). x, y, z and yaw: as crew_add gets
 // them. The neck goes to 66 degrees to a side, 43 up and 40 down; what is

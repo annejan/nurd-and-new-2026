@@ -93,6 +93,18 @@ static struct {
     float look[3], half_view;  // which way the eye looks, and half its view's width (radians)
 } N;
 
+// New Year's Eve the Dutch way: oliebollen on the bar, bubbly at midnight, and
+// carbide. The churn's shot is the one thing here that is not the film's: B in
+// the encore or in the flight fires it, on that one's clock
+#define CARB_RELOAD 3.0f  // seconds before it can fire again
+static struct {
+    int      mode;  // 0 not fired, 1 in the encore, 2 in the flight
+    uint32_t at;    // ms, on the clock of story_render
+} carb;
+static float carb_age = -1;  // seconds since the shot, in this picture; -1: none
+static int   carb_here;      // the encore or the flight: the churn is there
+static void  carbide(uint32_t t_ms);
+
 static float door_at(float t) {  // how far the green door is open
     if (t < T_COUNT) return smooth(T_DOOR, T_DOOR + 1.3f, t) * (t < T_DROP);
     return 1;
@@ -127,9 +139,11 @@ static void cat_at(float x, float y, float z, float yaw, pose_t* p, const float*
 }
 static void cat_on_sill(void);
 
+static void churn_on_street(void);
 static int leaf_there;
 static void leaf(void) {  // the green door, as far open as it is now
     if (!leaf_there && N.outside) cat_on_sill();
+    if (!leaf_there) churn_on_street();
     if (!leaf_there) put(DOOR, hinge_w[0], 0, hinge_w[1], DOOR_OPEN * N.door, NULL);
     leaf_there = 1;
 }
@@ -163,6 +177,120 @@ static void pack_down(float k, const float to[3], float yaw) {
     M[0][3] = mixf(M[0][3], there[0], side) - 0.12f * sinf(PI * k);
     M[1][3] = mixf(M[1][3], there[1], down);
     M[2][3] = mixf(M[2][3], there[2], side) - 0.30f * sinf(PI * k);
+}
+
+// ---- New Year's Eve: the bowl, the bubbly, the churn
+#define BOWL_X 3.95f  // at the bar's east end: beside the last stool from the floor, before the tap from behind the bar
+#define BOWL_Z 7.30f
+static void bowl_on_bar(void) {
+    put(BOWL, BOWL_X, P_BAR_H, BOWL_Z, 0.4f, NULL);
+}
+
+// One of the crowd has a bottle of bubbly from the countdown on, and pops it
+// on the stroke of midnight
+#define HOLDER N_TALL  // in the first row seen from behind, at the right: the shot at midnight sees the pop
+static struct {
+    int   on;
+    float u;          // seconds from the pop
+    float mouth[3], axis[3], cork[3];  // the world's
+    float m0[3], d0[3];                // the mouth at the pop, and the way the cork goes
+} bub;
+static void cork_at(float u, float out[3]) {  // u seconds after the pop
+    for (int i = 0; i < 3; i++) out[i] = bub.m0[i] + bub.d0[i] * 9.0f * u - (i == 1) * 4.9f * u * u;
+}
+static float pop_k(float u) {  // how much of the pop's own pose there is
+    return smooth(MOVE_POP_READY - 0.5f, MOVE_POP_READY, u) * (1 - smooth(MOVE_POP_HIGH, MOVE_POP_HIGH + 0.5f, u));
+}
+static void holder_pose(pose_t* p, float t) {
+    const float u = t - T_MIDNIGHT, k = pop_k(u);
+    pose_t      q;
+    if (k <= 0) return;
+    move_pop(&q, HOLDER, u);
+    pose_mix(p, p, &q, k);
+}
+static void to_world(float yaw, const float l[3], float w[3]) {  // a way of the actor in the world
+    const float s = sinf(yaw), c = cosf(yaw);
+    w[0] = c * l[0] + s * l[2], w[1] = l[1], w[2] = -s * l[0] + c * l[2];
+}
+// To be called right after the holder's put: the bottle in its right hand
+static void bubbly_in_hand(float x, float z, float yaw, float t) {
+    const float u = t - T_MIDNIGHT, k = pop_k(u);
+    float       a[3], w[3], grip[3];
+    bub.on = 0;
+    move_pop_bottle(HOLDER, u, NULL, a);
+    for (int i = 0; i < 3; i++) a[i] = (i == 1) + (a[i] - (i == 1)) * k;  // upright, but for the pop
+    const float l = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    for (int i = 0; i < 3; i++) a[i] /= l;
+    to_world(yaw, a, w);
+    crew_point(HOLDER, B_FORE_R, crew_bone(HOLDER, B_MATE), grip);
+    pose_t      q;
+    const float yaw_b = atan2f(w[0], w[2]);
+    memset(&q, 0, sizeof(q));
+    q.j[BUB_ROOT].a[0] = acosf(clampf(w[1], -1, 1));
+    if (u >= 0) q.scale[BUB_CORK] = 0.001f;  // gone; it flies by itself below
+    put(BUBBLY, grip[0], grip[1], grip[2], yaw_b, &q);
+    stage_actor_t* const* all;
+    const int             n = crew_actors(&all);
+    if (n == 0 || put_who[n - 1] != BUBBLY) return;  // no crew.bin, or no room
+    stage_actor_t* b = all[n - 1];
+    b->radius        = 0.25f;  // as crew_load has it
+    bub.on = u > -0.5f && u < 3.0f, bub.u = u;
+    const float neck[3] = {0, BUBBLY_CORK, 0};
+    crew_point(BUBBLY, BUB_ROOT, neck, bub.mouth);
+    memcpy(bub.axis, w, sizeof(w));
+    if (u < 0 || u > 1.2f) return;
+    // the cork: from where the mouth was at the pop, along the neck, and down
+    float g0[3], a0[3], d0[3], m0[3];
+    move_pop_bottle(HOLDER, 0, g0, a0);
+    for (int i = 0; i < 3; i++) g0[i] += a0[i] * BUBBLY_CORK;
+    to_world(yaw, g0, m0), to_world(yaw, a0, d0);
+    m0[0] += x, m0[2] += z;
+    memcpy(bub.m0, m0, sizeof(m0)), memcpy(bub.d0, d0, sizeof(d0));
+    cork_at(u, bub.cork);
+    float at[3];
+    crew_local(b->pos[0], b->pos[1], b->pos[2], b->yaw, bub.cork, at);
+    b->radius = 0.30f + sqrtf(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]);  // the cork is seen, though the bottle is not
+    const float sp = sinf(u * 47), cp = cosf(u * 47);  // it tumbles
+    const float R[3][3] = {{1, 0, 0}, {0, cp, -sp}, {0, sp, cp}};
+    for (int r = 0; r < 3; r++) memcpy(b->M[BUB_CORK][r], R[r], sizeof(R[r])), b->M[BUB_CORK][r][3] = at[r];
+}
+
+// The churn lies in the street from the countdown on, its mouth to the west,
+// down the street. When it fires, the ball in its mouth flies off and bounces
+#define CHURN_X   (-1.2f)
+#define CHURN_Z   (-2.9f)
+#define CHURN_YAW (-PI / 2)
+static float lid_way(float a, float* high) {  // metres along the street, and how high, `a` seconds after the shot
+    float vh = 15.0f, vy = 3.2f, y = CHURN_MID, way = 0;
+    const float r = 0.10f, g = 9.81f;
+    for (int n = 0; n < 4; n++) {
+        const float land = (vy + sqrtf(vy * vy + 2 * g * (y - r))) / g;
+        if (a < land) {
+            *high = y + vy * a - 0.5f * g * a * a;
+            return way + vh * a;
+        }
+        a -= land, way += vh * land, y = r, vy *= 0.42f, vh *= 0.68f;
+    }
+    *high = r;
+    return way + vh * (1 - expf(-a * 1.5f)) / 1.5f;  // it rolls out
+}
+static void churn_mouth(float out[3]) {
+    out[0] = CHURN_X + sinf(CHURN_YAW) * CHURN_MOUTH, out[1] = CHURN_MID, out[2] = CHURN_Z + cosf(CHURN_YAW) * CHURN_MOUTH;
+}
+static void churn_on_street(void) {
+    if (!carb_here && N.t < T_COUNT - 3) return;
+    put(CHURN, CHURN_X, 0, CHURN_Z, CHURN_YAW, NULL);
+    stage_actor_t* const* all;
+    const int             n = crew_actors(&all);
+    if (n == 0 || put_who[n - 1] != CHURN) return;
+    stage_actor_t* c = all[n - 1];
+    c->radius        = 0.45f;  // as crew_load has it
+    if (carb_age < 0 || carb_age >= CARB_RELOAD) return;  // loaded
+    float       high;
+    const float way = lid_way(carb_age, &high), turn = way / 0.10f, sr = sinf(turn), cr = cosf(turn);
+    c->radius       = 0.45f + way + CHURN_MOUTH;  // the ball far down the street is seen, though the churn is not
+    const float           R[3][3] = {{1, 0, 0}, {0, cr, sr}, {0, -sr, cr}}, at[3] = {0, high, CHURN_MOUTH + way};
+    for (int r = 0; r < 3; r++) memcpy(c->M[CH_LID][r], R[r], sizeof(R[r])), c->M[CH_LID][r][3] = at[r];
 }
 
 // ---- The one who arrives: from the west along the windows, to the bell, to
@@ -483,6 +611,7 @@ static void who_bar(float t) {
     const float      glass[3] = {SPOUT_X, P_BAR_H + 0.1f, SPOUT_Z}, k = smooth(B(50.4f), B(50.6f), t);
     for (int i = 0; i < 4; i++) on_stool(who[i], i, t + i * 2, i >= 2 ? glass : NULL, k, 0);
     tender(t - B(50.5f) + (t < B(50.5f) ? 1.2f : MOVE_TEND_FREE + 0.15f), 2.9f, glass, k);
+    bowl_on_bar();
 }
 // "Somebody buy drinks": two look at the crates
 static void who_crates(float t) {
@@ -504,6 +633,7 @@ static void who_crates(float t) {
         pose_look(&p, who, x, 0, z, yaw, N.eye, us);
         put(who, x, 0, z, yaw, &p);
     }
+    bowl_on_bar();
 }
 
 // Round the floor before the bar, faces to the hall. Hats: one after the other
@@ -555,6 +685,7 @@ static void who_out(float t) {
         pose_pack(&p, 0);
         pose_hat(&p, 1);
         put(who, at.x, 0, at.z, at.yaw, &p);
+        if (who == HOLDER) bubbly_in_hand(at.x, at.z, at.yaw, t);
     }
 }
 
@@ -569,9 +700,11 @@ static void crowd(float t, int hats, float turned, void (*pose)(pose_t* p, int i
         const float yaw = turned + facing(x, z, 2.2f, 6.0f) * 0.7f;
         pose_t      p;
         pose(&p, i, t);
+        if (i == HOLDER) holder_pose(&p, t);
         pose_pack(&p, 0);
         if (hats) pose_hat(&p, 1);
         put(i, x, 0, z, yaw, &p);
+        if (i == HOLDER) bubbly_in_hand(x, z, yaw, t);
     }
 }
 static void p_count(pose_t* p, int i, float t) {
@@ -700,6 +833,7 @@ static void who_fly(float t) {
     const float at_bar = near_eye(p_stools[1][0], p_stools[1][1]);
     on_stool(N_BEARD, 1, t, N.eye, at_bar, 1);
     tender(t, p_bartender[0], N.eye, near_eye(p_bartender[0], p_bartender[1]));
+    bowl_on_bar();
     // the floor, and the street
     static const struct {
         int   who, style;
@@ -1211,8 +1345,8 @@ static float wrapped(float v, float from) {  // v in from .. from + SNOW_BOX
     const float u = (v - from) / SNOW_BOX;
     return from + (u - floorf(u)) * SNOW_BOX;
 }
-static void snow(float t) {
-    const int   n = N.t > T_MIDNIGHT - 1 && N.t < T_CARD ? 44 : 120;  // the fireworks want the places
+static void snow(float t, int less) {
+    const int   n = (N.t > T_MIDNIGHT - 1 && N.t < T_CARD ? 44 : 120) - less;  // the fireworks want the places; so do the smoke and the foam
     const float x0 = N.eye[0] + N.ahead[0] * 4.6f - SNOW_BOX / 2, z0 = N.eye[2] + N.ahead[1] * 4.6f - SNOW_BOX / 2;
     for (int i = 0; i < n; i++) {
         const float sway = 0.22f * sinf(t * (0.6f + frand((uint32_t)i, 41)) + i), down = 0.55f + 0.35f * frand((uint32_t)i, 42);
@@ -1222,6 +1356,60 @@ static void snow(float t) {
         const float dx = x - N.eye[0], dy = y - N.eye[1], dz = z - N.eye[2], far = sqrtf(dx * dx + dy * dy + dz * dz);
         if (z > -0.15f || far < 0.9f) continue;
         part(x, y, z, 0.021f, rgbf(0.88f, 0.92f, 1), N.fade * minf(1, 4.2f / far));
+    }
+}
+
+// The bubbly: a puff at the pop, a second of spray out of the neck, then
+// drops that run down the bottle and fall; the cork's trail
+static void foam(void) {
+    if (!bub.on || !N.outside) return;
+    const float    u = bub.u, *m = bub.mouth, *a = bub.axis;
+    const uint16_t white = rgbf(1, 0.97f, 0.86f);
+    if (u >= 0 && u < 0.3f) part(m[0] + a[0] * 0.08f, m[1] + a[1] * 0.08f, m[2] + a[2] * 0.08f, 0.18f + 0.8f * u, white, 1 - u / 0.3f);
+    for (int i = 0; i < 16 && u >= 0 && u < 1.15f; i++) {  // a stream, bent down by its weight
+        const float d = fmodf(u * 3.2f + i / 16.0f, 1) * 0.5f, sp = 2.6f + 1.4f * frand((uint32_t)i, 61);
+        const float jx = (frand((uint32_t)i, 62) - 0.5f) * 0.7f * d, jz = (frand((uint32_t)i, 63) - 0.5f) * 0.7f * d;
+        part(m[0] + a[0] * sp * d + jx, m[1] + a[1] * sp * d - 4.9f * d * d, m[2] + a[2] * sp * d + jz, 0.045f + 0.10f * d, white, 0.8f * (1 - d / 0.5f) * (1 - smooth(0.85f, 1.15f, u)));
+    }
+    for (int i = 0; i < 5 && u > 0.5f && u < 3.0f; i++) {  // drops
+        const float c = fmodf(u * 0.9f + i * 0.2f, 1), k = 0.55f * (1 - smooth(2.2f, 3.0f, u)) * smooth(0.5f, 0.7f, u);
+        float       p[3];
+        for (int j = 0; j < 3; j++) p[j] = m[j] - a[j] * 0.26f * minf(c, 0.6f) / 0.6f;
+        if (c > 0.6f) p[1] -= 4.9f * (c - 0.6f) * (c - 0.6f) * 4;
+        part(p[0], p[1], p[2], 0.016f, white, k);
+    }
+    for (int n = 0; n < 4 && u >= 0 && u < 0.9f; n++) {  // where the cork was
+        float c[3];
+        cork_at(maxf(0, u - n * 0.03f), c);
+        part(c[0], c[1], c[2], n ? 0.025f : 0.035f, rgbf(1, 0.92f, 0.75f), (n ? 0.35f : 0.6f) * (1 - smooth(0.5f, 0.9f, u)));
+    }
+}
+// The churn fires: a flash as large as a car, then a shock of white smoke
+// that rolls out of the mouth and hangs over the street
+static void carbide_sparks(void) {
+    const float a = carb_age;
+    if (a < 0 || a > 9 || !N.outside) return;
+    float m[3];
+    churn_mouth(m);
+    const float dx = sinf(CHURN_YAW), dz = cosf(CHURN_YAW);
+    if (a < 0.35f) {
+        const float k = expf(-a * 11);
+        part(m[0] + dx * 0.7f, m[1] + 0.15f, m[2] + dz * 0.7f, 1.3f + 5 * a, rgbf(1, 0.86f - a, 0.62f - a), k);
+        part(m[0] + dx * 0.2f, m[1], m[2] + dz * 0.2f, 0.55f, 0xFFFF, minf(1, 1.3f * k));
+        part(m[0] + dx * 1.8f, m[1] + 0.25f, m[2] + dz * 1.8f, 1.0f + 2 * a, rgbf(1, 0.55f, 0.2f), 0.8f * k);
+    }
+    const float w = expf(-a * 4);  // lit by the flash at first
+    const uint16_t smoke = rgbf(0.84f + 0.16f * w, 0.75f + 0.11f * w, 0.87f - 0.32f * w);  // less green than grey: thin, 6 bits of green outlast 5 of red and blue
+    for (int i = 0; i < 14; i++) {
+        const uint32_t n = (uint32_t)i;
+        const float    f = frand(n, 71), g = frand(n, 72), h = frand(n, 73);
+        const float    out = (1.0f + 3.4f * f) * (1 - expf(-a * (3.0f + 2.5f * g)));
+        const float    side = (g - 0.5f) * 1.8f * (1 - expf(-a * 1.2f)) + 0.15f * sinf(a * 0.8f + i);
+        const float    roll = 0.22f * sinf(a * 1.1f + i * 2.3f) * (1 - expf(-a * 2));  // it rolls round itself
+        const float    rise = 0.10f + (0.25f + 0.75f * h) * (1 - expf(-a * 0.55f)) + roll;  // it stays low, over the street
+        const float    size = 0.30f + (0.75f + 0.8f * h) * (1 - expf(-a * 1.6f)) + 0.08f * a;
+        const float    k = smooth(0, 0.05f, a) * (0.13f + 0.06f * g + 0.25f * w) * (1 - smooth(3.0f, 9.0f, a));  // thin: they pile up
+        part(m[0] + dx * out - dz * side + 0.10f * a, m[1] + rise, m[2] + dz * out + dx * side + roll * 0.4f, size, smoke, k);
     }
 }
 
@@ -1250,7 +1438,10 @@ static int all_sparks(void) {
         const float now = (N.t_ms_encore - play.start) / 1000.0f;
         while (now > play.rockets * 1.1f) rocket(now, "qpwoeirutyalskdj z mnbvc"[(play.rockets * 5) % 24]), play.rockets++;
     }
-    if (N.outside) snow(play.on || fly.on || waiting ? 170 + N.ft : t);
+    const int mine = np;
+    foam();
+    carbide_sparks();
+    if (N.outside) snow(play.on || fly.on || waiting ? 170 + N.ft : t, np - mine);
     stars_from = np;
     if (N.outside && t > T_MIDNIGHT - 1.4f) fireworks(N.ft);
     return np;
@@ -1527,6 +1718,32 @@ static void state(float t, float ft) {
     else N.lamps = t < B(41) || t >= B(49) ? 1 : 0.5f;
 }
 
+// How loud and from which side something at p is heard from an eye at e that
+// looks along `ahead` (x, z, of length 1)
+static void heard_from(const float e[3], const float ahead[2], const float p[3], float most, float* gain, float* pan) {
+    const float dx = p[0] - e[0], dz = p[2] - e[2], d = sqrtf(dx * dx + dz * dz) + 1e-3f;
+    *pan  = clampf(1.3f * (dx * ahead[1] - dz * ahead[0]) / d, -1, 1);
+    *gain = most * minf(1, 6 / (d + 2));
+}
+static void heard_here(const float p[3], float most, float* gain, float* pan) {  // from the eye of the last picture
+    heard_from(N.eye, N.ahead, p, most, gain, pan);
+}
+// The film's own sounds: each is sent once, a little ahead, as the film comes
+// by it; after a jump back it is sent again
+static void film_sounds(float t) {
+    static int  sent;
+    const float when = T_MIDNIGHT;  // the cork
+    if (t < when - 0.6f) sent = 0;
+    if (sent || t < when - 0.6f || t > when + 0.05f) return;
+    const float at[3] = {p_street_spots[HOLDER][0], 1.6f, p_street_spots[HOLDER][1]};
+    float       gain, pan, e[3], look[3], focal;
+    camera(when + 0.01f, e, look, &focal);  // as the shot of that moment hears it
+    const float dx = look[0] - e[0], dz = look[2] - e[2], l = sqrtf(dx * dx + dz * dz) + 1e-6f, ahead[2] = {dx / l, dz / l};
+    heard_from(e, ahead, at, 0.9f, &gain, &pan);
+    sfx_play(SFX_POP, (uint32_t)(maxf(0, when - t) * 1000 + 0.5f), gain, pan);
+    sent = 1;
+}
+
 void story_render(uint16_t* fb, uint32_t t_ms) {
     const uint64_t t0 = clock_us != NULL ? clock_us() : 0;
     meter_lap(M_NONE);
@@ -1546,6 +1763,8 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     state(t, ft);
     sounds(t_ms);
     N.t_ms_encore = t_ms;
+    carb_here = fly.on || play.on;
+    carb_age  = carb.mode != 0 && carb.mode == (fly.on ? 2 : play.on ? 1 : 0) && t_ms >= carb.at ? (t_ms - carb.at) / 1000.0f : -1;
     if (t < T_DROP) newcomer_place(t);
     float         pos[3], at[3], focal;
     const shot_t* shot = camera(t, pos, at, &focal);
@@ -1553,12 +1772,22 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         shot = &encore;
         memcpy(pos, encore.key->pos, 12), memcpy(at, encore.key->at, 12), focal = encore.key->focal;
         pos[0] += 1.2f * sinf(ft * 0.15f), pos[1] += 0.15f * sinf(ft * 0.23f);
+        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a look down at it, and back to the sky
+            const float k = 0.6f * smooth(0, 0.35f, carb_age) * (1 - smooth(3.5f, 6, carb_age)), aim[3] = {CHURN_X - 2.0f, 1.4f, CHURN_Z};
+            for (int i = 0; i < 3; i++) at[i] = mixf(at[i], aim[i], k);
+        }
     }
     if (fly.on) {
         shot = &flying;
         const float c = cosf(fly.pitch);
         memcpy(pos, fly.pos, 12), focal = 0.95f;
         at[0] = pos[0] + sinf(fly.yaw) * c, at[1] = pos[1] + sinf(fly.pitch), at[2] = pos[2] + cosf(fly.yaw) * c;
+    }
+    if (carb_age >= 0 && carb_age < 1.2f) {  // the churn's shot: the picture shakes, hardest at first
+        const float a = carb_age, k = 0.07f * expf(-a * 3.5f) * (1 - smooth(0.9f, 1.2f, a));
+        pos[0] += k * sinf(a * 71), pos[1] += 0.8f * k * sinf(a * 53 + 1);
+        at[0] += 4 * k * sinf(a * 61 + 2), at[1] += 3 * k * sinf(a * 47 + 3);
+        focal *= 1 + 0.10f * expf(-a * 8);
     }
     // a blow on the great moments: the picture jumps at you
     static const float blow[3] = {T_DROP, T_MIDNIGHT, T_DROP2};
@@ -1586,6 +1815,13 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     }
     arcade_show_scores(fly.on);  // the machine shows the best five now and then; not in the film
     N.flash = fire_light(ft);
+    float carb_flash = 0;
+    if (carb_age >= 0 && carb_age < 2 && N.outside) {  // the churn lights the street
+        carb_flash = 1.6f * expf(-carb_age * 9) + 0.12f * expf(-carb_age * 1.5f);
+        N.flash += carb_flash;
+        for (int j = 0; j < 3; j++) burst_rgb[j] += carb_flash * (j == 0 ? 1.0f : j == 1 ? 0.80f : 0.52f);
+    }
+    if (!fly.on && !play.on && !waiting) film_sounds(t);
     int     lit = shot->light;
     light_t L;
     if (fly.on) {  // each room its own; from one to the other softly
@@ -1608,7 +1844,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     // who is there, and of them who can be seen from here
     meter_lap(M_SCENE);
     crew_begin();
-    leaf_there = nput = shadow_there = 0;
+    leaf_there = nput = shadow_there = bub.on = 0;  // the bubbly sprays only where its holder is put
     shot->who(t);
     leaf();  // a doorway without it is a hole
     stage_actor_t* const* all;
@@ -1650,6 +1886,12 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         for (int j = 0; j < 3; j++) bloom_c[j] = k * (0.25f + 0.75f * fire_c[b->c][j]);
         glow.size[0] = glow.size[1] = 20;
         glow.pos[0] = b->pos[0], glow.pos[1] = b->pos[1] - 10, glow.pos[2] = b->pos[2] + 1;
+    }
+    if (fire && carb_flash > 0.25f) {  // the churn's flash is the brightest now
+        const float k = minf(carb_flash, 1) * 0.8f * N.fade;
+        bloom_c[0] = k, bloom_c[1] = 0.82f * k, bloom_c[2] = 0.55f * k;
+        churn_mouth(glow.pos);
+        glow.size[0] = glow.size[1] = 5;
     }
 
     // What moves is lit here. The lamps come from above and from the camera's
@@ -1775,7 +2017,7 @@ static void make_words(void) {
     make(W_PLAY_HOW, &font_small_hi, "Left, right: run. Up, space: jump. Esc: back", 6);
     make(W_PLAY_NAME, &font_small_hi, "Type three letters - or up, down and A", 6);
     make(W_PLAY_AGAIN, &font_small_hi, "Space or A: again. Esc: back", 6);
-    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space, C - mouse, gamepad. F: land", 6);
+    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space up, Z down - mouse, gamepad. F: land", 6);
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
     for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
     for (int i = 0; i < W_CARD_END - W_CARD; i++) make(W_CARD + i, card[i].font, card[i].s, i == 0 ? 6 : 0);
@@ -1947,7 +2189,7 @@ void story_fly(int on, uint32_t t_ms) {
     if (!on) arcade_stop();
     if (on == fly.on) return;
     memset(&fly, 0, sizeof(fly));
-    play.on = play.n = 0;
+    play.on = play.n = 0, carb.mode = 0;
     if (!on) return;
     fly.on = 1, fly.start = fly.last = t_ms, fly.mix = 1, fly.light = fly.before = L_FIRE;
     fly.pos[0] = DOOR_X, fly.pos[1] = 1.6f, fly.pos[2] = -6.0f;  // before the open door: the bar shines at its end
@@ -1975,13 +2217,28 @@ void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float tur
 }
 
 int story_key(uint32_t t_ms, int key) {
+    const int carbid = key == 'c' || key == 'C';  // hidden: the churn, not a rocket (C for carbid)
+    if (fly.on) {
+        if (carbid) carbide(t_ms);
+        return carbid;
+    }
     if (!play.on) {
         if (t_ms < (uint32_t)(T_CARD * 1000)) return 0;
-        play.on = 1, play.n = 0, play.start = t_ms;
+        play.on = 1, play.n = 0, play.start = t_ms, carb.mode = 0;
     }
     play.last = t_ms;
-    rocket((t_ms - play.start) / 1000.0f, key);
+    if (carbid) carbide(t_ms);
+    else rocket((t_ms - play.start) / 1000.0f, key);
     return 1;
+}
+static void carbide(uint32_t t_ms) {
+    const int mode = fly.on ? 2 : 1;
+    if (carb.mode == mode && t_ms >= carb.at && t_ms - carb.at < (uint32_t)(CARB_RELOAD * 1000)) return;  // it reloads
+    carb.mode = mode, carb.at = t_ms;
+    float m[3], gain, pan;
+    churn_mouth(m);
+    heard_here(m, 1.0f, &gain, &pan);
+    sfx_play(SFX_CARBIDE, 0, maxf(gain, 0.5f), pan);
 }
 static void rocket(float now, int key) {
     // who is burnt out makes room; then the oldest
@@ -2018,7 +2275,10 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     }
     for (int i = 0; i < 6; i++) {
         uint8_t* o = rgb[i];
-        if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
+        if (carb_age >= 0 && carb_age < 3.2f) {  // the churn: all white, then an orange glow that dies
+            const float a = carb_age, w = expf(-a * 10), k = (1 - smooth(1.6f, 3.2f, a)) * (0.5f + 0.5f * expf(-a * 1.5f)) * (0.85f + 0.15f * sinf(a * 23 + i * 1.7f));
+            led(o, w + k, w + 0.36f * k, w + 0.05f * k);
+        } else if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
             const float own = 0.55f + 0.45f * sinf(N.ft * 9 + i * 2.1f), k = minf(1, N.flash * 1.3f) * own;
             led(o, 0.01f + k * burst_rgb[0], 0.01f + k * burst_rgb[1], 0.03f + k * burst_rgb[2]);
         } else if (fly.on) led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);
@@ -2055,7 +2315,7 @@ void story_party(uint32_t t_ms) {
     play.by_itself = 1;
 }
 void story_party_stop(void) {
-    play.on = play.n = play.by_itself = play.rockets = 0;
+    play.on = play.n = play.by_itself = play.rockets = 0, carb.mode = 0;
 }
 int story_new_year(double now, double midnight, double before, uint32_t* left, uint32_t* t_ms) {
     const double start = midnight - T_MIDNIGHT;  // the film starts here, so that its countdown ends there

@@ -397,14 +397,14 @@ static int launcher_volume(void) {
 }
 
 // ---- The hidden flight: F, then WASD and the arrows, a USB mouse, a USB gamepad
-enum { GO_W = 1, GO_S = 2, GO_A = 4, GO_D = 8, GO_UP = 16, GO_DOWN = 32, GO_LEFT = 64, GO_RIGHT = 128, GO_SPACE = 256, GO_C = 512, GO_E = 1024, GO_Q = 2048 };
+enum { GO_W = 1, GO_S = 2, GO_A = 4, GO_D = 8, GO_UP = 16, GO_DOWN = 32, GO_LEFT = 64, GO_RIGHT = 128, GO_SPACE = 256, GO_Z = 512, GO_E = 1024, GO_Q = 2048 };
 static unsigned go;  // the keys that are down
 static void     fly_key(unsigned code) {
     static const struct {
         uint16_t code, bit;
     } keys[] = {{BSP_INPUT_SCANCODE_W, GO_W}, {BSP_INPUT_SCANCODE_S, GO_S}, {BSP_INPUT_SCANCODE_A, GO_A}, {BSP_INPUT_SCANCODE_D, GO_D},
                 {BSP_INPUT_SCANCODE_ESCAPED_GREY_UP, GO_UP}, {BSP_INPUT_SCANCODE_ESCAPED_GREY_DOWN, GO_DOWN}, {BSP_INPUT_SCANCODE_ESCAPED_GREY_LEFT, GO_LEFT},
-                {BSP_INPUT_SCANCODE_ESCAPED_GREY_RIGHT, GO_RIGHT}, {BSP_INPUT_SCANCODE_SPACE, GO_SPACE}, {BSP_INPUT_SCANCODE_C, GO_C}, {BSP_INPUT_SCANCODE_E, GO_E}, {BSP_INPUT_SCANCODE_Q, GO_Q}};
+                {BSP_INPUT_SCANCODE_ESCAPED_GREY_RIGHT, GO_RIGHT}, {BSP_INPUT_SCANCODE_SPACE, GO_SPACE}, {BSP_INPUT_SCANCODE_Z, GO_Z}, {BSP_INPUT_SCANCODE_E, GO_E}, {BSP_INPUT_SCANCODE_Q, GO_Q}};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if ((code & ~BSP_INPUT_SCANCODE_RELEASE_MODIFIER) == keys[i].code) go = code & BSP_INPUT_SCANCODE_RELEASE_MODIFIER ? go & ~keys[i].bit : go | keys[i].bit;
 }
@@ -429,7 +429,7 @@ static bool fly_step(uint32_t ms, bool* land) {
     }
     static badge_hid_state_t st;
     badge_hid_take_state(&st, true, true);
-    float ahead = axis(GO_W | GO_UP, GO_S | GO_DOWN), right = axis(GO_D, GO_A), up = axis(GO_SPACE, GO_C), turn = axis(GO_RIGHT, GO_LEFT), look = axis(GO_E, GO_Q);
+    float ahead = axis(GO_W | GO_UP, GO_S | GO_DOWN), right = axis(GO_D, GO_A), up = axis(GO_SPACE, GO_Z), turn = axis(GO_RIGHT, GO_LEFT), look = axis(GO_E, GO_Q);
     bool  used = go != 0;
     if (st.mouse_seen) {
         if (mouse && (st.mouse_x != mx || st.mouse_y != my)) story_fly_look((st.mouse_x - mx) * 0.0022f, (st.mouse_y - my) * -0.0022f), used = true;
@@ -890,7 +890,9 @@ void app_main(void) {
                     ESP_LOGI(TAG, "%s", story_flying() ? "Takes off" : "Lands");
                 } else fly_key(code);
             }
-            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
+            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && story_flying() && (event.args_keyboard.ascii | 32) == 'c') {
+                story_key((uint32_t)(esp_timer_get_time() / 1000), 'c');  // the churn (C for carbid): on the flight's clock
+            } else if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
                 story_key(now_ms, event.args_keyboard.ascii)) {
                 if (encore_us == 0) {
                     encore_us = esp_timer_get_time(), encore_ms = now_ms;

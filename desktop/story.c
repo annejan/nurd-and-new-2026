@@ -437,11 +437,13 @@ int main(int argc, char** argv) {
 
     if (shot != NULL) {
         press(keys, at);
-        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space, c, l and r turn, u and n look
+        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space up, z down, l and r turn, u and n look, c the churn
             uint32_t ms = 1000;
             story_fly(1, ms);
-            for (const char* f = flight; *f; f++, story_render(fb, ms))
-                for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'c'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
+            for (const char* f = flight; *f; f++, story_render(fb, ms)) {
+                if (*f == 'c') story_key(ms, 'c');
+                for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'z'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
+            }
             at = ms / 1000.0f;
         }
         if (game != NULL) at = play_script(game, flight != NULL ? (uint32_t)(at * 1000) : 1000) / 1000.0f;
@@ -480,6 +482,7 @@ int main(int argc, char** argv) {
         }
     }
     if (do_bench) {
+        press(keys, to);  // --keys: all of them first, so that the encore is timed (from 155 s on)
         bench(from, to, 1 / bench_fps);
         return 0;
     }
@@ -531,6 +534,8 @@ int main(int argc, char** argv) {
                 SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
             } else if (e.type == SDL_MOUSEMOTION && story_flying()) {
                 story_fly_look(e.motion.xrel * 0.0022f, e.motion.yrel * -0.0022f);
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_c && !e.key.repeat && story_flying()) {
+                story_key(SDL_GetTicks(), 'c');  // the churn, also in the flight
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge && !story_flying()) {
                 if (!encore && story_key((uint32_t)(now_s * 1000), e.key.keysym.sym)) encore = now_s - SDL_GetTicks() / 1000.0f;
                 else if (encore) story_key((uint32_t)(now_s * 1000), e.key.keysym.sym);
@@ -551,7 +556,7 @@ int main(int argc, char** argv) {
         } else if (story_flying()) {
             const Uint8* k = SDL_GetKeyboardState(NULL);
 #define AXIS(a, b) ((float)k[SDL_SCANCODE_##a] - (float)k[SDL_SCANCODE_##b])
-            story_fly_move(SDL_GetTicks(), AXIS(W, S) + AXIS(UP, DOWN), AXIS(D, A), AXIS(SPACE, C), AXIS(RIGHT, LEFT), AXIS(E, Q));
+            story_fly_move(SDL_GetTicks(), AXIS(W, S) + AXIS(UP, DOWN), AXIS(D, A), AXIS(SPACE, Z), AXIS(RIGHT, LEFT), AXIS(E, Q));
             picture(SDL_GetTicks() / 1000.0f);
         } else picture(t);
         SDL_UpdateTexture(tex, NULL, panel, OV_W * 2);

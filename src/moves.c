@@ -1245,6 +1245,56 @@ void move_startle(pose_t* p, int who, float t) {
     neck(p);
 }
 
+// ------------------------------------------------------- the bottle of bubbly
+
+void move_pop_bottle(int who, float u, float grip[3], float axis[3]) {
+    // before the pop its neck leans up and away; spraying it swings up and
+    // from side to side; then it is held high, a little forwards
+    const float up = smooth(0.0f, 0.9f, u), lean = 0.80f - 0.62f * up;
+    const float swing = u > 0 ? 0.55f * sinf(u * 8.5f) * (1 - smooth(0.4f, 1.2f, u)) : 0;
+    axis[0] = sinf(lean) * sinf(swing), axis[1] = cosf(lean), axis[2] = sinf(lean) * cosf(swing);
+    body_t B;
+    if (grip == NULL) return;
+    grip[0] = grip[1] = grip[2] = 0;
+    if (!body(who, &B)) return;
+    pose_t p;
+    move_stand(&p, who, u + 40);
+    const float sh = B.arm[0][1], arm = B.upper + B.lower;
+    float       low[3], high[3];
+    torso_point(&p, &B, 0.10f, sh - 0.15f, 0.32f, low);  // before the chest
+    torso_point(&p, &B, 0.10f + 0.12f * sinf(swing), sh + 0.72f * arm, 0.20f, high);  // over the head
+    mix3(grip, low, high, smooth(0.05f, 0.75f, u));
+}
+
+void move_pop(pose_t* p, int who, float u) {
+    body_t B;
+    move_stand(p, who, u + 40);
+    if (!body(who, &B)) return;
+    const float sh = B.arm[0][1], arm = B.upper + B.lower, H = B.hip;
+    float       grip[3], axis[3], thumb[3], away[3], fist[3], left[3];
+    move_pop_bottle(who, u, grip, axis);
+    // the left thumb pushes at the cork; at the pop the hand flies off and up
+    for (int i = 0; i < 3; i++) thumb[i] = grip[i] + axis[i] * (BUBBLY_CORK - 0.035f);
+    thumb[0] -= 0.035f, thumb[1] += u < 0 && u > -0.45f ? 0.006f * sinf(u * 70) : 0;
+    torso_point(p, &B, -B.ax - 0.22f, sh + 0.30f, 0.28f, away);
+    torso_point(p, &B, -B.ax - 0.05f, sh + 0.96f * arm, 0.10f, fist);
+    mix3(left, thumb, away, smooth(0.0f, 0.12f, u));
+    mix3(left, left, fist, smooth(0.25f, 0.8f, u));
+    const float pole_r[3] = {1, -0.3f, -0.6f}, pole_l[3] = {-1, -0.3f, -0.6f};
+    hand_at(p, &B, 1, grip, pole_r);
+    hand_at(p, &B, 0, left, pole_l);
+    // a jolt at the pop, then it leans back to spray
+    const float jolt = u > 0 ? expf(-u * 9) * (1 - expf(-u * 60)) : 0, back = smooth(0.1f, 0.6f, u);
+    p->lift[1] += 0.03f * H * jolt;
+    p->j[B_TORSO].X -= 0.10f * back + 0.06f * jolt;
+    // eyes on the cork, then up after it
+    float top[3];
+    for (int i = 0; i < 3; i++) top[i] = grip[i] + axis[i] * (BUBBLY_CORK + 0.25f * smooth(0, 0.3f, u));
+    top[1] += 1.5f * smooth(0.05f, 0.5f, u);
+    look_at(p, &B, top, 1);
+    neck(p);
+}
+
 // ---------------------------------------------------------------- the cat
 
 // From the actor to its chest
