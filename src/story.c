@@ -1598,6 +1598,7 @@ static void bloom(void) {
 #define SND_AHEAD 120    // ms: a picture comes at least this often
 #define SKY_SCALE 4.0f   // the sky in the picture is nearer than real fireworks: for the sound, distances are this much longer
 #define SOUND_MS  343.0f // metres a second: a burst 150 m away is heard 0.44 s after its flash
+#define BANG_ON_BEAT 1   // the film's bangs on the song's beats, the next after the distance's (0: where the distance puts them)
 static struct {
     int      mode;  // 0 the film, 1 the encore, 2 the flight, 3 waiting for midnight
     uint32_t last;  // ms, of the last picture
@@ -1621,20 +1622,26 @@ static float hear(const ear_t* e, const float o[3], float scale, float* pan, flo
     *gain = clampf(30 / d, 0.25f, 1.4f);
     return d * scale / SOUND_MS;
 }
+#ifndef ESP_PLATFORM
+static const char* const sound_name[SFX_ALL] = {"rocket", "bang", "bang far", "crackle", "carbide", "pop", "jump", "catch", "hit", "score", "knock", "waka", "march", "snap", "fall"};
+#endif
 // One sound at `when` (ms on the bursts' clock), if it starts in [from, to); now: that clock's time
 static void sound_at(int id, int64_t when, int64_t from, int64_t to, int64_t now, float gain, float pan, float size, uint32_t seed) {
     if (when < from || when >= to) return;
     sfx_play_ex(id, when > now ? (uint32_t)(when - now) : 0, gain, pan, size, seed);  // late only when pictures come slower than SND_AHEAD
 #ifndef ESP_PLATFORM
-    static const char* const name[SFX_ALL] = {"rocket", "bang", "bang far", "crackle", "carbide", "pop", "jump", "catch", "hit", "score", "knock"};
-    if (getenv("STORY_SOUNDS")) printf("SOUND %9.3f %-8s at %9.3f gain %.2f pan %+.2f size %.2f\n", now / 1000.0, name[id], when / 1000.0, gain, pan, size);
+    if (getenv("STORY_SOUNDS")) printf("SOUND %9.3f %-8s at %9.3f gain %.2f pan %+.2f size %.2f\n", now / 1000.0, sound_name[id], when / 1000.0, gain, pan, size);
 #endif
 }
 static int64_t ms_of(float s) {
     return (int64_t)floorf(s * 1000 + 0.5f);
 }
 // The sounds of one burst that start in [from, to). own: the whistle starts no
-// sooner than now, when the key was pressed (the rocket shows half way up)
+// sooner than now, when the key was pressed (the rocket shows half way up). The
+// film's bang falls on the next beat after the distance's (BANG_ON_BEAT), a few
+// ms after it, and its rocket and crackle move with it; the encore's and the
+// flight's come as the distance has them, and the higher a key's row, the
+// larger the bang
 static void burst_sounds(const burst_t* f, const ear_t* e, int64_t from, int64_t to, int64_t now, int own, int whistles) {
     const int      across = f->pos[2] < P_ROAD_Z, muffled = across || !e->outside;  // over the houses across the road; or heard indoors
     const uint32_t seed   = (uint32_t)ms_of(f->t) * 2654435761u + f->kind * 97u + f->c;
@@ -1642,17 +1649,31 @@ static void burst_sounds(const burst_t* f, const ear_t* e, int64_t from, int64_t
     const float    delay = hear(e, f->pos, across ? SKY_SCALE * 1.5f : SKY_SCALE, &pan, &g);
     const float    mid[3] = {f->pos[0] * 0.9f + 0.4f, f->pos[1] * 0.5f, f->pos[2]};  // the rocket half way up
     const float    rdelay = hear(e, mid, SKY_SCALE, &rpan, &rg);
-    const float    big = clampf(f->r / 13.0f, 0.55f, 1.35f), soft = f->kind == F_WILLOW || f->kind == F_PALM ? 0.8f : 1;
-    int64_t        up = ms_of(f->t - 1.25f + rdelay);
-    const int64_t  end = ms_of(f->t + rdelay);
+    const float    big = own && f->r < 16 ? clampf(0.6f + 0.16f * (f->pos[1] - 16.3f), 0.55f, 1.35f) : clampf(f->r / 13.0f, 0.55f, 1.35f);  // rows at y 20.5 - 1.4 row
+    const float    soft = f->kind == F_WILLOW || f->kind == F_PALM ? 0.8f : 1, gb = g * big * soft * (muffled ? 0.8f : 1);
+    int64_t        bang = ms_of(f->t + delay), off = 0;
+#if BANG_ON_BEAT
+    if (!own) {  // one beat after the flash for the near ones, two for the far
+        const int64_t on = ms_of(SONG_T0 + BEAT * ceilf((f->t + delay - SONG_T0) / BEAT - 0.25f)) + 1 + (int64_t)((seed >> 11) % 12);
+        off = on - bang, bang = on;
+    }
+#endif
+    int64_t        up = ms_of(f->t - 1.25f + rdelay) + off;
+    const int64_t  end = ms_of(f->t + rdelay) + off;
     if (own && up < now) up = now;
 #ifndef ESP_PLATFORM
-    if (getenv("STORY_SOUNDS") && ms_of(f->t + delay) >= from && ms_of(f->t + delay) < to)
-        printf("BURST flash %9.3f kind %d r %5.1f %s bang at %9.3f (%.0f ms later) gain %.2f pan %+.2f\n", f->t, f->kind, f->r, muffled ? "far " : "near", ms_of(f->t + delay) / 1000.0, delay * 1000, g * big * soft * (muffled ? 0.8f : 1), pan);
+    if (getenv("STORY_SOUNDS") && bang >= from && bang < to)
+        printf("BURST flash %9.3f kind %d r %5.1f %s bang at %9.3f (%.0f ms later) gain %.2f pan %+.2f\n", f->t, f->kind, f->r, muffled ? "far " : "near", bang / 1000.0, (double)(bang - ms_of(f->t)), gb, pan);
 #endif
     if (whistles && end - up > 150) sound_at(SFX_ROCKET, up, from, to, now, rg * (muffled ? 0.12f : 0.32f), rpan, (end - up) / 1250.0f, seed);
-    sound_at(muffled ? SFX_BANG_FAR : SFX_BANG, ms_of(f->t + delay), from, to, now, g * big * soft * (muffled ? 0.8f : 1), pan, big, seed + 1);
-    if (f->kind == F_CRACKLE) sound_at(SFX_CRACKLE, ms_of(f->t + 1.0f + delay), from, to, now, g * (muffled ? 0.2f : 0.5f), pan, 1, seed + 2);
+    sound_at(muffled ? SFX_BANG_FAR : f->kind == F_RING ? SFX_SNAP : SFX_BANG, bang, from, to, now, gb, pan, big, seed + 1);
+    switch (f->kind) {  // the jokes about 6 dB under their bang
+        case F_CRACKLE: sound_at(SFX_CRACKLE, ms_of(f->t + 1.0f + delay) + off, from, to, now, g * (muffled ? 0.2f : 0.5f), pan, 1, seed + 2); break;
+        case F_WILLOW: if (whistles) sound_at(SFX_FALL, bang + 120, from, to, now, gb * (muffled ? 0.5f : 0.9f), pan, 1, seed + 3); break;
+        case F_PAC: sound_at(SFX_WAKA, ms_of(f->t + 0.45f), from, to, now, gb * 0.3f, pan, 1, seed + 4); break;  // in time with his mouth, from his second bite
+        case F_INVADER: sound_at(SFX_MARCH, bang, from, to, now, gb * 0.4f, pan, 1, seed + 5); break;
+        default: break;
+    }
 }
 static void sounds(uint32_t t_ms) {
     const int mode = fly.on ? 2 : play.on ? 1 : waiting ? 3 : 0;
@@ -1663,7 +1684,7 @@ static void sounds(uint32_t t_ms) {
         for (int i = 0; i < film_bursts && to > from; i++) {
             const burst_t* f = &film_burst[i];
             const int64_t  at = ms_of(f->t);
-            if (at + 2500 < from || at - 1300 > to) continue;  // its sounds are from 1.25 s before to 2 s after
+            if (at + 3000 < from || at - 1500 > to) continue;  // its sounds are from 1.4 s before to 2.5 s after
             float pos[3], look[3], focal;
             camera(f->t, pos, look, &focal);  // who hears it: the camera, when it bursts
             ear_at(&e, pos, look, focal);
@@ -1729,19 +1750,36 @@ static void heard_here(const float p[3], float most, float* gain, float* pan) { 
     heard_from(N.eye, N.ahead, p, most, gain, pan);
 }
 // The film's own sounds: each is sent once, a little ahead, as the film comes
-// by it; after a jump back it is sent again
+// by it; after a jump back it is sent again. The dead doorbell: a plastic tick
+// at each press, and nothing after; the door's latch; the cork, as loud as it
+// goes and in the middle; the carbide on the last drop
 static void film_sounds(float t) {
-    static int  sent;
-    const float when = T_MIDNIGHT;  // the cork
-    if (t < when - 0.6f) sent = 0;
-    if (sent || t < when - 0.6f || t > when + 0.05f) return;
-    const float at[3] = {p_street_spots[HOLDER][0], 1.6f, p_street_spots[HOLDER][1]};
-    float       gain, pan, e[3], look[3], focal;
-    camera(when + 0.01f, e, look, &focal);  // as the shot of that moment hears it
-    const float dx = look[0] - e[0], dz = look[2] - e[2], l = sqrtf(dx * dx + dz * dz) + 1e-6f, ahead[2] = {dx / l, dz / l};
-    heard_from(e, ahead, at, 0.9f, &gain, &pan);
-    sfx_play(SFX_POP, (uint32_t)(maxf(0, when - t) * 1000 + 0.5f), gain, pan);
-    sent = 1;
+    enum { BELL1, BELL2, BELL3, LATCH, LATCH2, CORK, CARB, CUES };
+    static const float when[CUES] = {T_RING + 0.62f, T_RING + 3.52f, T_RING + 3.84f, T_DOOR, T_DOOR + 0.11f, T_MIDNIGHT, T_DROP2};  // the presses: move_ring's push
+    static uint8_t     sent[CUES];
+    for (int i = 0; i < CUES; i++) {
+        if (t < when[i] - 0.6f) sent[i] = 0;
+        if (sent[i] || t < when[i] - 0.6f || t > when[i] + 0.05f) continue;
+        float at[3] = {bell_w[0], bell_w[1], bell_w[2]}, gain, pan, e[3], look[3], focal, size = 1;
+        if (i == LATCH || i == LATCH2) at[0] = DOOR_X, at[1] = 1.0f, at[2] = P_GLASS_Z;
+        if (i == CORK) at[0] = p_street_spots[HOLDER][0], at[1] = 1.6f, at[2] = p_street_spots[HOLDER][1];
+        if (i == CARB) churn_mouth(at);
+        camera(when[i] + 0.01f, e, look, &focal);  // as the shot of that moment hears it
+        const float dx = look[0] - e[0], dz = look[2] - e[2], l = sqrtf(dx * dx + dz * dz) + 1e-6f, ahead[2] = {dx / l, dz / l};
+        heard_from(e, ahead, at, 1.0f, &gain, &pan);
+        const uint32_t ms = (uint32_t)(maxf(0, when[i] - t) * 1000 + 0.5f);
+        int            id = SFX_KNOCK;
+        if (i == CORK) id = SFX_POP, gain = 1.5f, pan = 0, sfx_play(id, ms, gain, pan);
+        else if (i == CARB) id = SFX_CARBIDE, gain = maxf(gain, 0.6f), sfx_play(id, ms, gain, pan);
+        else {
+            size = i == LATCH ? 1.6f : i == LATCH2 ? 1.3f : 0.3f, gain *= i == LATCH ? 0.8f : i == LATCH2 ? 0.5f : 0.4f;
+            sfx_play_ex(id, ms, gain, pan, size, 20u + (uint32_t)i);
+        }
+#ifndef ESP_PLATFORM
+        if (getenv("STORY_SOUNDS")) printf("SOUND %9.3f %-8s at %9.3f gain %.2f pan %+.2f size %.2f\n", t, sound_name[id], when[i], gain, pan, size);
+#endif
+        sent[i] = 1;
+    }
 }
 
 void story_render(uint16_t* fb, uint32_t t_ms) {
@@ -2239,6 +2277,9 @@ static void carbide(uint32_t t_ms) {
     churn_mouth(m);
     heard_here(m, 1.0f, &gain, &pan);
     sfx_play(SFX_CARBIDE, 0, maxf(gain, 0.5f), pan);
+#ifndef ESP_PLATFORM
+    if (getenv("STORY_SOUNDS")) printf("SOUND %9.3f %-8s at %9.3f gain %.2f pan %+.2f size %.2f\n", t_ms / 1000.0, sound_name[SFX_CARBIDE], t_ms / 1000.0, maxf(gain, 0.5f), pan, 1.0);
+#endif
 }
 static void rocket(float now, int key) {
     // who is burnt out makes room; then the oldest
