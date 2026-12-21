@@ -1775,9 +1775,13 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         shot = &encore;
         memcpy(pos, encore.key->pos, 12), memcpy(at, encore.key->at, 12), focal = encore.key->focal;
         pos[0] += 1.2f * sinf(ft * 0.15f), pos[1] += 0.15f * sinf(ft * 0.23f);
-        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a look down at it, and back to the sky
-            const float k = 0.6f * smooth(0, 0.35f, carb_age) * (1 - smooth(3.5f, 6, carb_age)), aim[3] = {CHURN_X - 2.0f, 1.4f, CHURN_Z};
-            for (int i = 0; i < 3; i++) at[i] = mixf(at[i], aim[i], k);
+        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a cut to it and the ball's way, a pan with the ball, and up to the sky
+            float       mouth[3], high;
+            const float a = carb_age, k = 1 - smooth(2.6f, 5.5f, a), way = lid_way(a, &high), with = smooth(0.3f, 1.6f, a);
+            churn_mouth(mouth);
+            const float aim[3] = {mouth[0] - 2.0f - with * (way - 2.0f), mixf(0.45f, high, with), CHURN_Z}, eye[3] = {-2.0f, 1.2f, -7.6f};  // the churn left of the crowd
+            for (int i = 0; i < 3; i++) at[i] = mixf(at[i], aim[i], 0.9f * k), pos[i] = mixf(pos[i], eye[i], k);
+            focal = mixf(focal, 3.4f, with * k);  // closer to the ball as it goes far
         }
     }
     if (fly.on) {
