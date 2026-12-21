@@ -11,6 +11,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "arcade.h"
 #include "fastmath.h"
 #include "places.h"
 #include "story_song.h"
@@ -480,64 +481,20 @@ static void draw_nurd(float beat) {  // one letter after the other jumps
     }
 }
 
-// The arcade machine's game, our own: a bottle runs along a road, jumps over
-// crates, one or two high, and catches the caps. Everything follows from how far
-// the bottle has come.
-enum { GAME_STEP = 3, GAME_FAR = 48, GAME_ME = 15, GAME_FLOOR = 33 };
-static int crate_at(int i) {
-    return i * GAME_FAR + (int)(dice((uint32_t)i) >> 8 & 7);
-}
-static int crates_high(int i) {
-    return dice((uint32_t)i + 77) % 3 == 0 ? 2 : 1;
-}
-static void cap(int x, int y, int n) {
-    if (n & 2) box(x - 2, y - 2, 4, 4, I_YELLOW), box(x - 1, y - 1, 2, 2, I_AMBER);
-    else box(x - 1, y - 2, 2, 4, I_YELLOW);
+// The arcade machine's game, our own (src/arcade.c): its chunky pixels as
+// bytes here, in the colours above
+static void game_box(void* to, int x, int y, int w, int h, int c) {
+    static const uint8_t ink_for[ARC_COLOURS] = {
+        [ARC_SKY] = I_SKY, [ARC_HILL] = I_HILL, [ARC_STAR] = I_STAR, [ARC_GROUND] = I_GROUND, [ARC_GROUND2] = I_GROUND2, [ARC_WOOD] = I_WOOD, [ARC_WOOD_DARK] = I_WOOD_DARK,
+        [ARC_YELLOW] = I_YELLOW, [ARC_AMBER] = I_AMBER, [ARC_WHITE] = I_WHITE, [ARC_WHITE_DIM] = I_WHITE_DIM, [ARC_NAVY] = I_NAVY, [ARC_RED] = I_RED, [ARC_CYAN] = I_CYAN,
+        [ARC_PINK] = I_PINK, [ARC_LIME] = I_LIME, [ARC_ORANGE] = I_ORANGE, [ARC_PURPLE] = I_PURPLE, [ARC_BLACK] = I_BLACK,
+    };
+    (void)to;
+    box(x, y, w, h, ink_for[c]);
 }
 static void draw_game(int n) {
-    const int way = n * GAME_STEP, here = way / GAME_FAR;
-    box(0, 0, SCREEN_W, SCREEN_H, I_SKY);
-    for (int i = 0; i < 9; i++) {
-        const uint32_t d = dice((uint32_t)i + 9);
-        ink[2 + (d >> 8) % 20][1 + (d % 62 + 62 * 64 - (unsigned)(n / 4) % 62) % 62] = I_STAR;
-    }
-    for (int i = 0, far = way / 4; i < 9; i++) {  // houses, far away
-        const int id = far / 8 + i, high = 4 + (int)(dice((uint32_t)id + 31) & 7);
-        box(i * 8 - far % 8, GAME_FLOOR - high, 8, high, I_HILL);
-    }
-    box(1, GAME_FLOOR, SCREEN_W, SCREEN_H, I_GROUND2);
-    box(1, GAME_FLOOR, SCREEN_W, 1, I_GROUND);
-    for (int x = -(way % 12); x < SCREEN_W; x += 12) box(x, GAME_FLOOR + 3, 6, 2, I_GROUND);
-
-    int jump = 0, caps = 0, over = 0, won = 0;
-    for (int i = here > 0 ? here - 1 : 0; i <= here + 2; i++) {
-        const int at = crate_at(i), d = at - way, x = GAME_ME + d, high = crates_high(i), top = high == 2 ? 18 : 13;
-        if (i > 0 && d > -16 && d < 16) jump = top * (256 - d * d) / 256;
-        if (i == 0) continue;  // the first one comes a little later
-        for (int k = 0; k < high; k++) {
-            const int y = GAME_FLOOR - 7 * (k + 1);
-            box(x - 4, y, 8, 7, I_WOOD_DARK), box(x - 3, y + 1, 6, 2, I_WOOD), box(x - 3, y + 4, 6, 2, I_WOOD);
-        }
-        if (d > 0) cap(x, GAME_FLOOR - top - 5, n + i);
-        for (int k = 0; k < 2; k++)
-            if (d + 20 + k * 8 > 0) cap(x + 20 + k * 8, GAME_FLOOR - 5, n + i + k);
-        if (d <= 0 && d > -9) won = 1;
-        if ((d + 20 <= 0 && d + 20 > -6) || (d + 28 <= 0 && d + 28 > -6)) won = 1;
-    }
-    for (int i = here > 2 ? here - 2 : 1; i <= here; i++) {  // all before these are behind it
-        const int d = crate_at(i) - way;
-        over += d <= 0, caps += (d <= 0) + (d + 20 <= 0) + (d + 28 <= 0);
-    }
-    if (here > 3) over += here - 3, caps += 3 * (here - 3);
-    const int y = GAME_FLOOR - jump, x = GAME_ME;  // the bottle: a cap, a neck, a body with a label
-    box(x - 1, y - 11, 2, 1, I_WHITE);
-    box(x - 1, y - 10, 2, 3, I_AMBER);
-    box(x - 3, y - 7, 6, 7 - (jump == 0), I_AMBER);
-    box(x - 3, y - 5, 6, 3, I_YELLOW);
-    box(x - 1, y - 4, 2, 1, I_NAVY);
-    if (jump == 0) box(x - 3 + (n & 1) * 4, y - 1, 2, 1, I_WHITE);  // it runs
-    if (won) box(x + 5, y - 12, 1, 5, I_WHITE), box(x + 3, y - 10, 5, 1, I_WHITE);
-    number(over * 50 + caps * 10, 4, 61, 2, 2, I_WHITE);
+    static const arcade_canvas_t screen = {game_box, NULL, SCREEN_W, SCREEN_H};
+    arcade_attract(&screen, n);
 }
 
 // The bytes as texels into the rectangle of `s`, level after level. The
