@@ -2127,7 +2127,7 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
         static const int16_t at[10] = {-1, -1, 560, 560, 60, 60, -1, -1, -1, -1};  // beside the door and the house
         if (n < 10) show(f, W_COUNT10 + n, at[n], 28, 1 - smooth(0.86f, 1.0f, u - n), hot[n]);
     }
-    show(f, W_2027, -1, 296, smooth(T_MIDNIGHT - 0.02f, T_MIDNIGHT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // the blow after "one", under the sky
+    show(f, W_2027, -1, 296, smooth(T_MIDNIGHT + BEAT - 0.02f, T_MIDNIGHT + BEAT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // with the cut to the sky: in the close-up it would hide the bottle
     if (t < T_CARD) return;
     // the card: what and where at once, the rest after the last line is sung
     const float later = smooth(T_CARD + 1.1f, T_CARD + 1.7f, t) * end;
