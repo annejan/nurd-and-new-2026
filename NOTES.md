@@ -217,6 +217,19 @@ in a copy.
   every room at once. USB starts with the first flight only (`fly_step()`,
   `main/main.c`): a mouse turns, its buttons go ahead and back; a gamepad's
   sticks fly, its triggers climb and sink, Start lands.
+- New Year's Eve (3.0.0): from half an hour before midnight on, the app takes
+  the time from the internet (`exact_time()`, `main/main.c`: Wi-Fi only then,
+  the radio off after), the time zone from the launcher (NVS `system`, `tz`),
+  and waits with a clock so that the film's countdown ends at 00:00:00; after
+  the film the party goes on by itself. `story_new_year()` does the sums, for
+  the badge and the PC alike. A test: a file `nye.txt` with the seconds to a
+  midnight of its own, beside the story's files.
+- `desktop/story --party`: full screen for the screen behind the bar, the film
+  and four minutes of party, again and again; on New Year's Eve by this PC's
+  clock. `--nye SECONDS` tries it.
+- Glass may stand east or west too (`stage_glass_t.across`): the desks' screens
+  (the row that faces the eye) and the arcade machine's screen mirror, the
+  arcade's only when it is in the picture.
 - PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
   (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,

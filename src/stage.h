@@ -127,9 +127,12 @@ typedef struct {
     uint16_t sky;                // where the picture does not go: RGB565
 } stage_wet_t;
 
-// Windows that mirror a little: all in one plane, north of the eye
+// Glass that mirrors a little: windows, screens, all in one plane
 typedef struct {
-    float         z;         // where the plane is
+    float         z;         // where the plane is: z, or x when `across`
+    uint8_t       across;    // 0: the plane faces south, the eye is south of it; 1: it faces east or west
+    int8_t        facing;    // with `across`: 1 it faces east, -1 west
+    float         period;    // of the streaks, metres; 0: 1.55
     stage_chunk_t panes;     // STAGE_GLASS, in front of what hangs behind them; only where they are seen is there a mirror
     float         strength;  // how much of the mirrored actors shows, 0 to 1
     float         sheen;     // of two slanting streaks, which go along with the eye; 0 to 1

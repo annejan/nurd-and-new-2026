@@ -88,6 +88,7 @@ static struct {
     int   party;    // the light goes with the beat
     int   outside;  // the eye is in the street
     float ahead[2];  // where it looks, on the ground: x, z
+    float look[3], half_view;  // which way the eye looks, and half its view's width (radians)
 } N;
 
 static float door_at(float t) {  // how far the green door is open
@@ -1285,10 +1286,11 @@ static int all_glints(void) {
     return nglint;
 }
 
+static float glass_x, glass_side;  // the screens' plane now
 static const stage_actor_t* passer;  // who walks by behind the curtain
 static float    pane_v[(int)(sizeof(p_panes) / sizeof(p_panes[0])) * 4][5];
 static uint16_t pane_q[sizeof(p_panes) / sizeof(p_panes[0]) * 4];
-static void     windows(stage_glass_t* g, const stage_tex_t* tex, float strength) {
+static int      windows(stage_glass_t* g, const stage_tex_t* tex, float strength) {
     const int n = (int)(sizeof(p_panes) / sizeof(p_panes[0]));
     for (int i = 0; i < n * 4; i++) {
         const float* q = p_panes[i / 4];
@@ -1300,7 +1302,83 @@ static void     windows(stage_glass_t* g, const stage_tex_t* tex, float strength
     for (int i = 0; i < nhere; i++)
         if (here[i]->pos[2] < P_GLASS_Z && who_here[i] < PEOPLE) g->mirrors |= 1u << i;
         else if (here[i] == passer) g->behind |= 1u << i;
+    return 1;
 }
+
+// The desks' screens: the row that faces the eye, as one plane. Who sits before
+// them is in them, and the bulbs and the lamps
+#define SCREEN_MID ((P_DESK_X0 + P_DESK_X1) * 0.5f)
+static float    screen_v[12][5];
+static uint16_t screen_q[12];
+static int      screen_glints(void) {
+    const float(*bulb)[4];
+    const int    n = set_bulbs(&bulb);
+    const float  x = 2 * glass_x;
+    nglint       = 0;
+    for (int i = 0; i < n; i++) {
+        const float* b = bulb[i];
+        const float* c = bulb_c[(int)b[3] % 5];
+        if ((b[0] - glass_x) * glass_side < 0.3f) continue;  // only those before the screens
+        glint_at(x - b[0], b[1], b[2], 0.10f, rgbf(c[0], c[1], c[2]), 0.55f * N.lamps * N.fade);
+    }
+    const float(*at)[3];
+    const int m = set_lanterns(&at);
+    for (int i = 0; i < m && i < 4; i++)
+        if ((at[i][0] - glass_x) * glass_side > 0.3f) glint_at(x - at[i][0], at[i][1], at[i][2], 0.22f, rgbf(1, 0.75f, 0.45f), 0.5f * N.fade);
+    return nglint;
+}
+// The arcade machine's screen, leaning back a little: as pack.py's
+// screen_places() has it. It mirrors the three who are nearest to it
+static int arcade(stage_glass_t* g, const stage_tex_t* tex, float strength) {
+    static const float at[2] = {P_ARCADE};
+    const float        x0 = P_ROOM_X0 + 0.02f, k = (at[0] - x0) * 2 / 0.70f, bx = x0 + 0.42f * k + 0.006f, z0 = at[1] - 0.33f;
+    if (N.eye[0] < bx + 0.3f) return 0;
+    {  // only when its screen is in the picture, and near enough to matter
+        const float mid[3] = {bx - 0.06f * k, 1.30f, at[1]}, dx = mid[0] - N.eye[0], dy = mid[1] - N.eye[1], dz = mid[2] - N.eye[2];
+        const float d = sqrtf(dx * dx + dy * dy + dz * dz), ahead = (dx * N.look[0] + dy * N.look[1] + dz * N.look[2]) / (d + 1e-3f);
+        if (d > 4.5f || ahead < cosf(N.half_view) || !set_sees(N.eye, mid, 0.4f, N.what)) return 0;
+    }
+    const float c[4][3] = {{bx, 1.08f, z0}, {bx, 1.08f, z0 + 0.66f}, {bx - 0.12f * k, 1.52f, z0 + 0.66f}, {bx - 0.12f * k, 1.52f, z0}};
+    for (int i = 0; i < 4; i++) memcpy(screen_v[i], c[i], sizeof(c[i])), screen_v[i][3] = screen_v[i][4] = 0, screen_q[i] = (uint16_t)i;
+    glass_side = 1, glass_x = bx - 0.06f * k;
+    *g       = (stage_glass_t){.z = glass_x, .across = 1, .facing = 1, .period = 0.5f, .strength = strength * 1.7f, .sheen = 0.22f * N.fade, .glints = glint, .nglints = screen_glints};
+    g->panes = (stage_chunk_t){.verts = screen_v[0], .quads = screen_q, .nv = 4, .nq = 1, .tex = tex, .density = 1, .mode = STAGE_GLASS, .two_sided = 1};
+    float near[3] = {9, 9, 9};
+    int   who[3]  = {-1, -1, -1};
+    for (int i = 0; i < nhere; i++) {
+        if (who_here[i] >= PEOPLE || here[i]->pos[0] < glass_x) continue;
+        const float dx = here[i]->pos[0] - glass_x, dz = here[i]->pos[2] - at[1], d = dx * dx + dz * dz;
+        for (int j = 0; j < 3; j++)
+            if (d < near[j]) {
+                for (int m = 2; m > j; m--) near[m] = near[m - 1], who[m] = who[m - 1];
+                near[j] = d, who[j] = i;
+                break;
+            }
+    }
+    for (int j = 0; j < 3; j++)
+        if (who[j] >= 0 && near[j] < 9) g->mirrors |= 1u << who[j];
+    return 1;
+}
+static int screens(stage_glass_t* g, const stage_tex_t* tex, float strength) {
+    if (set_zones(N.eye) & SET_BAR_ROOM) return arcade(g, tex, strength);
+    if (!(set_zones(N.eye) & SET_DESK_ROOM)) return 0;
+    const int side = N.eye[0] > SCREEN_MID ? 1 : -1;  // the east row faces east
+    glass_side = (float)side, glass_x = SCREEN_MID + side * 0.255f;
+    int n = 0;
+    for (int s = 0; s < 6; s++) {
+        if ((p_seats[s][0] > SCREEN_MID ? 1 : -1) != side) continue;
+        const float y0 = P_DESK_H + 0.11f, z0 = p_seats[s][1] - side * 0.27f, w = 0.54f;
+        for (int c = 0; c < 4; c++, n++) {
+            screen_v[n][0] = glass_x, screen_v[n][1] = y0 + (c >> 1) * 0.33f, screen_v[n][2] = z0 + side * w * (c == 1 || c == 2), screen_q[n] = (uint16_t)n;
+        }
+    }
+    *g       = (stage_glass_t){.z = glass_x, .across = 1, .facing = (int8_t)side, .period = 0.45f, .strength = strength * 1.7f, .sheen = 0.20f * N.fade, .glints = glint, .nglints = screen_glints};
+    g->panes = (stage_chunk_t){.verts = screen_v[0], .quads = screen_q, .nv = (uint16_t)n, .nq = (uint16_t)(n / 4), .tex = tex, .density = 1, .mode = STAGE_GLASS, .two_sided = 1};
+    for (int i = 0; i < nhere; i++)
+        if (who_here[i] < PEOPLE && (here[i]->pos[0] - glass_x) * side > 0) g->mirrors |= 1u << i;
+    return 1;
+}
+
 
 // The bloom of the brightest burst: a soft round picture, added
 #define BLOOM 48
@@ -1379,6 +1457,10 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     N.outside = (set_zones(pos) & SET_STREET) != 0;
     const float dx = at[0] - pos[0], dy = at[1] - pos[1], dz = at[2] - pos[2], level = sqrtf(dx * dx + dz * dz) + 1e-3f;
     N.ahead[0] = dx / level, N.ahead[1] = dz / level;
+    {
+        const float l = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-6f;
+        N.look[0] = dx / l, N.look[1] = dy / l, N.look[2] = dz / l, N.half_view = atanf(1.0f / focal) + 0.15f;
+    }
     N.flash = fire_light(ft);
     int     lit = shot->light;
     light_t L;
@@ -1455,12 +1537,12 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
 #endif
     const float   fx = -N.ahead[0], fz = -N.ahead[1];
     stage_glass_t glass;
-    if (N.outside) windows(&glass, set.tex, mirror_k);
+    const int     panes = N.outside ? windows(&glass, set.tex, mirror_k) : screens(&glass, set.tex, mirror_k);
     // the street is wet; it has the fireworks' colour where the sky is out of the picture
     const stage_wet_t wet = {.amount = N.fade * wet_k, .kerb = P_PAVEMENT_Z, .north = {0, 3.1f}, .south = {P_ROAD_Z - 2.5f, 5.5f},
                              .sky = rgbf(N.fade * (0.05f + 0.30f * burst_rgb[0] * fire), N.fade * (0.06f + 0.30f * burst_rgb[1] * fire), N.fade * (0.13f + 0.30f * burst_rgb[2] * fire))};
     stage_frame_t f = {
-        .cam = cam, .set = &set, .glow = glow.size[0] > 0 ? &glow : NULL, .glass = N.outside ? &glass : NULL, .wet = N.outside ? &wet : NULL, .flame = bloom, .parts = parts, .sparks = all_sparks, .actors = here, .nactors = nhere,
+        .cam = cam, .set = &set, .glow = glow.size[0] > 0 ? &glow : NULL, .glass = panes ? &glass : NULL, .wet = N.outside ? &wet : NULL, .flame = bloom, .parts = parts, .sparks = all_sparks, .actors = here, .nactors = nhere,
         .light = {.mood = L.mood, .ambient = L.ambient * N.fade, .sun = {L.sun * N.fade * (0.45f * fx + 0.3f * fz), L.sun * N.fade * 0.75f, L.sun * N.fade * (0.45f * fz - 0.3f * fx)},
                   .fire_pos = {L.from[0], L.from[1], L.from[2]}, .fire = N.fade * L.fire * (fire ? 2.6f * minf(N.flash, 1.1f) : kb), .fire_radius = fire || L.mood == 1 ? 30 : 9},
     };
