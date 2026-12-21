@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Those who move in the story (tools/space/crew.py): eight nurds, the green
-// door's leaf, a loose bottle of mate, the space's cat. Each is a skeleton of stiff parts; an
+// door's leaf, a loose bottle of mate, the space's cat, a bowl of oliebollen,
+// a bottle of bubbly and a milk churn for carbide. Each is a skeleton of stiff parts; an
 // actor's pose is a few angles for each bone, made anew for every frame.
 
 #pragma once
@@ -16,7 +17,7 @@
 
 // The eight by what tells them apart. N_NEW is the one who arrives: a winter
 // coat, a scarf, a backpack. Nobody is a portrait of anybody.
-enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CAT, CREW_COUNT };
+enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CAT, BOWL, BUBBLY, CHURN, CREW_COUNT };
 #define PEOPLE 8
 // All eight have a bottle of mate in the right hand, hidden until a pose shows
 // it (pose_mate, move_tend). These two drink from it by themselves on a stool
@@ -42,6 +43,19 @@ enum {
     CAT_ROOT, CAT_CHEST, CAT_HEAD, CAT_EAR_L, CAT_EAR_R, CAT_LIDS,
     CAT_PAW_L, CAT_PAW_R, CAT_HAND_R, CAT_TAIL_1, CAT_TAIL_2, CAT_TAIL_3, CAT_BONES
 };
+
+// BOWL: eight oliebollen in a bowl 0.25 m across, its foot on crew_add's y.
+// BUBBLY: a bottle of bubbly, 0.30 m. Its origin is where a hand holds it,
+// 0.10 m over its base; it stands along +y, so tilt it with the root's angle.
+// BUB_CORK sits BUBBLY_CORK over the origin: the story moves it by hand when
+// the cork flies. CHURN: a milk churn on its side on the street, 0.5 m long,
+// its axis CHURN_MID high, its mouth to its front (+z) at CHURN_MOUTH; CH_LID is
+// the ball stuck in the mouth, also moved by hand when it is shot out.
+enum { BUB_ROOT, BUB_CORK, BUB_BONES };
+enum { CH_ROOT, CH_LID, CH_BONES };
+#define BUBBLY_CORK 0.20f
+#define CHURN_MID   0.165f
+#define CHURN_MOUTH 0.25f
 
 // The space's green door. crew_add(DOOR, P_DOOR_HINGE at y = 0, yaw): its
 // origin is the foot of its hinge edge, the west one; the handle is at the

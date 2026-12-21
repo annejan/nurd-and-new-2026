@@ -66,7 +66,8 @@ int crew_load(uint8_t* b, size_t size) {
         const int      who = (int)i / STAGE_LODS;
         stage_actor_t* a   = &W.actor[who];
         const uint32_t nb = u32(h + 12), nv = u32(h + 16), nt = u32(h + 20), bones = u32(h + 24), verts = u32(h + 28), tris = u32(h + 32);
-        if (nb > CREW_BONES || nv > STAGE_VERTS || nt > 65535 || (who < PEOPLE && nb != B_PERSON) || (who == CAT && nb != CAT_BONES)) return -1;
+        if (nb > CREW_BONES || nv > STAGE_VERTS || nt > 65535 || (who < PEOPLE && nb != B_PERSON) || (who == CAT && nb != CAT_BONES) ||
+            (who == BUBBLY && nb != BUB_BONES) || (who == CHURN && nb != CH_BONES)) return -1;
         if (bones + nb * 16 > size || verts + (size_t)nv * sizeof(stage_vtx_t) > size || tris + (size_t)nt * 6 > size) return -1;
         a->nbones = (int)nb, W.bones[who] = (const bone_t*)(b + bones);
         const stage_vtx_t* v = (const stage_vtx_t*)(b + verts);
@@ -83,9 +84,9 @@ int crew_load(uint8_t* b, size_t size) {
         if (getenv("CREW_LIST")) printf("%s: %u vertices, %u triangles, %d quads\n", (const char*)h, (unsigned)nv, (unsigned)nt, nq);
 #endif
         // the sphere it stays in, whatever it does: arms up, lying, the leaf open
-        a->centre = who == BOTTLE || who == CAT ? 0.13f : 1.0f;
-        a->radius = who == BOTTLE || who == CAT ? 0.3f : 1.5f;
-        a->shadow = 1;
+        a->centre = who == BOTTLE || who == CAT ? 0.13f : who == BOWL || who == BUBBLY ? 0.05f : who == CHURN ? CHURN_MID : 1.0f;
+        a->radius = who == BOTTLE || who == CAT ? 0.3f : who == BOWL ? 0.18f : who == BUBBLY ? 0.25f : who == CHURN ? 0.45f : 1.5f;
+        a->shadow = who != BOWL && who != BUBBLY;  // on the bar, in a hand: no shadow on the floor under it
     }
     W.texture = (const uint16_t*)(b + tex);
     W.ready   = 1;
