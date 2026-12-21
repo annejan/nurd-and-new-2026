@@ -118,9 +118,12 @@ static struct {
     uint32_t          dropped, full;  // by the audio side; by the render side
     int               most, now;
     int               pos;    // frames of S.acc given out; CHUNK: none left
-    float             bangs, late;  // how young and loud the near bangs are in S.acc; in the chunk before
-    float             floor;        // the music at most this: the cork
+    float             bangs;  // how young and loud the near bangs are in S.acc
 } S;
+// Two more of the mix's state after S.mix, in PSRAM with the rest: the bangs of
+// the chunk before, and the most the music may be (the cork)
+#define LATE  S.mix[2 * CHUNK]
+#define FLOOR S.mix[2 * CHUNK + 1]
 
 #define HALF      2  // rockets and crackle: made at half the rate, drawn straight between
 #define SLOW_BITS 3
@@ -158,7 +161,7 @@ static inline int32_t secs(float s) {
 
 int sfx_init(uint32_t rate) {
     if (S.v != NULL) return 0;
-    char* m = big_alloc(sizeof(req_t) * RING + sizeof(voice_t) * VOICES + sizeof(int32_t) * 2 * (CHUNK + CHUNK / SLOW + 2 + CHUNK / HALF + 2) + sizeof(float) * 2 * CHUNK);
+    char* m = big_alloc(sizeof(req_t) * RING + sizeof(voice_t) * VOICES + sizeof(int32_t) * 2 * (CHUNK + CHUNK / SLOW + 2 + CHUNK / HALF + 2) + sizeof(float) * (2 * CHUNK + 2));
     if (m == NULL) return -1;
     voice_t* v = (voice_t*)(m + sizeof(req_t) * RING);
     S.ring     = (req_t*)m;
@@ -167,7 +170,7 @@ int sfx_init(uint32_t rate) {
     S.half     = S.slow + 2 * (CHUNK / SLOW + 2);
     S.mix      = (float*)(S.half + 2 * (CHUNK / HALF + 2));
     for (int i = 0; i < VOICES; i++) v[i].id = -1;
-    S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1, S.pos = CHUNK, S.floor = 1;
+    S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1, S.pos = CHUNK, FLOOR = 1;
     S.down = 1 - expf(-CHUNK * S.inv / 0.012f), S.up = 1 - expf(-CHUNK * S.inv / 0.15f), S.back = 1 - expf(-CHUNK * S.inv / 0.05f);
     __atomic_store_n(&S.v, v, __ATOMIC_RELEASE);  // all ready: from here on both sides may use it
     return 0;
@@ -560,7 +563,7 @@ static void render(void) {
         S.acc[2 * i] += p[0] + ((p[2] - p[0]) * f >> 1), S.acc[2 * i + 1] += p[1] + ((p[3] - p[1]) * f >> 1);
     }
     if (now > S.most) S.most = now;
-    S.now = now, S.late = S.bangs, S.bangs = bangs, S.floor = low;  // the duck a chunk late: the kick's attack goes by
+    S.now = now, LATE = S.bangs, S.bangs = bangs, FLOOR = low;  // the duck a chunk late: the kick's attack goes by
 }
 
 void sfx_mix(int16_t* io, int frames) {
@@ -578,8 +581,8 @@ void sfx_mix(int16_t* io, int frames) {
         int16_t*       o   = io + 2 * at;
         at += n, S.pos += n;
         // the music under the bangs, and the limiter: at once down, slowly up
-        float duck = 1 - DUCK * (S.late > 1 ? 1 : S.late);
-        duck = duck < S.floor ? duck : S.floor;
+        float duck = 1 - DUCK * (LATE > 1 ? 1 : LATE);
+        duck = duck < FLOOR ? duck : FLOOR;
         if (S.now == 0 && S.duck == 1 && S.lim == 1) continue;  // the music as it is
         if (duck == 1 && S.duck == 1 && S.lim == 1) {  // no bang: a plain sum, while it stays under the ceiling
             int over = 0;

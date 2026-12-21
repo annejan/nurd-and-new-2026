@@ -27,7 +27,7 @@
 enum { SFX_KNOCK = SFX_COUNT, SFX_WAKA, SFX_MARCH, SFX_SNAP, SFX_FALL, SFX_ALL };
 
 // Readies the mixer for `rate` frames a second: voices and queue in PSRAM on
-// the badge (9.4 KB). Before it, sfx_play() does nothing. 0, or -1
+// the badge (11.3 KB). Before it, sfx_play() does nothing. 0, or -1
 int sfx_init(uint32_t rate);
 // As sfx_play(), with `size`: 1 as designed. A bang's: bigger is deeper,
 // louder and longer; a rocket's: how long it rises, 1 is 1.25 s. `seed` picks
