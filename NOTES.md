@@ -250,6 +250,12 @@ in a copy.
   bangs' low parts are made at an eighth of the rate, rockets and crackle at
   half, and drawn straight between. The music ducks 32 % under the loudest
   bangs; a limiter keeps the sum under 30500.
+- The effects are made 128 frames at a time (`SFX_CHUNK`) into a buffer and
+  given out from there, whatever blocks the audio side asks for: the badge's
+  512, SDL's 1024 and the WAV's 882 (50 pictures a second) give the same
+  sound, to the bit. A request's delay counts from after what is made
+  already. `--from` first mixes nothing for as many frames as put the chunks
+  where they fall from 0.
 - The film's sounds come from the burst list and the time (`sounds()`,
   `src/story.c`): each picture queues what starts from the last picture's
   time to 120 ms past its own, with the exact delay. A jump in time queues
@@ -465,7 +471,10 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
   in [last picture + lookahead, this picture + lookahead) with its exact delay,
   mix with integer sums, and reset nothing but on a jump. Then an offline
   render at a fixed picture rate is the same to the bit twice and from any
-  start. Two traps found by numbers, not ears: envelopes that decay by
+  start, if the effects are made in chunks of their own and not in the
+  caller's blocks (a short block made the bangs' slow points run on past its
+  end: 882-frame blocks gave bangs 0.7 % fast with a step each 20 ms). Two
+  traps found by numbers, not ears: envelopes that decay by
   multiplying go into denormal floats and cost 10 times more (flush them per
   block), and `fmaxf`, `fminf` and `lrintf` without -ffast-math are calls into
   libm. Source: `src/sfx.c`, callgrind. Badge: not yet measured (`BENCH sfx`).
