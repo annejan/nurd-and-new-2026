@@ -279,6 +279,9 @@ in a copy.
   unattended, fake midnight 200 s away): the restart, the wait and the film on
   time, 28.7 fps over 300 s, 0 underruns, `BENCH sfx` 2.03 % of a core, the
   worst second 66 ms (6.6 %).
+- Measured on the badge after the merge (2026-12-21, unattended, fake midnight
+  200 s away): the film on time, 28.7 fps over 300 s, 0 underruns, 0 PPA
+  failures, `BENCH sfx` 2.11 % of a core, the worst second 71 ms (7.1 %).
 - PIE, the vector instructions: not used. PonyCamp measured 32.57 to 32.44 ms
   (its branch `pie`, NOTES.md there): the fetch of a texel is what costs.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
