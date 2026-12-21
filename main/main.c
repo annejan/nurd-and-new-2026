@@ -782,7 +782,7 @@ void app_main(void) {
         }
 #endif
 #ifndef NURDNEW_RELEASE
-        if (synced_magic == SYNCED && test_midnight > now && test_midnight < now + 1800) midnight = test_midnight;
+        if (synced_magic == SYNCED && test_midnight > now - 3600 && test_midnight < now + 1800) midnight = test_midnight;  // also one just past: the party
 #endif
         ESP_LOGI(TAG, "The clock: %.3f; the restart mark %s", now, synced_magic == SYNCED ? "is there" : "is not there");
         new_year = story_new_year(now, midnight, 1800, &left, &t);
