@@ -13,6 +13,10 @@
 
 #include "sfx.h"
 
+// The effects are made SFX_CHUNK frames at a time, whatever blocks sfx_mix()
+// is given: the same requests, the same sound
+#define SFX_CHUNK 128
+
 // Sounds of the story's own, after the shared ones
 enum { SFX_KNOCK = SFX_COUNT, SFX_ALL };
 

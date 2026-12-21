@@ -235,6 +235,7 @@ static int write_wav(const char* path, int with_music, float from, float to, con
     uint64_t us = 0, worst = 0, second = 0;
     int32_t  peak = 0, n = 0, clipped = 0;
     uint32_t ms = (uint32_t)(from * 1000 + 0.5f), fly_ms = 0, partied = 0;
+    sfx_mix(buf, (int)((uint64_t)ms * RATE / 1000 % SFX_CHUNK));  // nothing yet: the effects' chunks fall where they do from 0
     if (flight) story_fly(1, fly_ms = ms);
     for (; ms < (uint32_t)(to * 1000 + 0.5f); ms += 20, n++) {
         press(keys, ms / 1000.0f);

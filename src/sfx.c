@@ -27,7 +27,7 @@ static void* big_alloc(size_t n) {
 
 #define VOICES 32
 #define RING   64     // requests on their way; a power of two
-#define CHUNK  128    // frames mixed at a time
+#define CHUNK  SFX_CHUNK  // frames made at a time
 #define LEVEL  0.32f  // the effects' master level, of full scale
 #define CEIL   30500  // the limiter keeps the sum under this
 #define DUCK   0.32f  // the music this much lower under the loudest bangs
@@ -103,6 +103,8 @@ static struct {
     float*            mix;  // CHUNK stereo frames, music and effects, before the limiter
     uint32_t          dropped, full;  // by the audio side; by the render side
     int               most, now;
+    int               pos;    // frames of S.acc given out; CHUNK: none left
+    float             bangs;  // how loud the bangs are in S.acc
 } S;
 
 #define HALF      2  // rockets and crackle: made at half the rate, drawn straight between
@@ -150,7 +152,7 @@ int sfx_init(uint32_t rate) {
     S.half     = S.slow + 2 * (CHUNK / SLOW + 2);
     S.mix      = (float*)(S.half + 2 * (CHUNK / HALF + 2));
     for (int i = 0; i < VOICES; i++) v[i].id = -1;
-    S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1;
+    S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1, S.pos = CHUNK;
     S.down = 1 - expf(-CHUNK * S.inv / 0.012f), S.up = 1 - expf(-CHUNK * S.inv / 0.35f), S.back = 1 - expf(-CHUNK * S.inv / 0.25f);
     __atomic_store_n(&S.v, v, __ATOMIC_RELEASE);  // all ready: from here on both sides may use it
     return 0;
@@ -390,8 +392,9 @@ static void chip(voice_t* v, int32_t* out, int n) {
     v->u.c = c, v->age += n, v->rng = r, v->level = v->gain * c.env;
 }
 
-// A request into a voice: a free one, or the quietest's when it is quieter
-static void take(const req_t* q) {
+// A request into a voice: a free one, or the quietest's when it is quieter.
+// ready: frames of effects already made, which it comes after
+static void take(const req_t* q, int32_t ready) {
     voice_t* best = NULL;
     for (int i = 0; i < VOICES; i++) {
         voice_t* v = &S.v[i];
@@ -407,100 +410,110 @@ static void take(const req_t* q) {
     }
     if (best->id >= 0) S.dropped++;
     start(best, q);
-    best->wait = (int32_t)((uint64_t)q->delay_ms * S.rate / 1000);
+    const int32_t wait = (int32_t)((uint64_t)q->delay_ms * S.rate / 1000) - ready;
+    best->wait = wait > 0 ? wait : 0;
+}
+
+// The effects of the next CHUNK frames into S.acc, always a whole chunk: a
+// voice's points then fall the same whatever blocks the audio side asks for
+static void render(void) {
+    const int n = CHUNK;
+    memset(S.acc, 0, sizeof(int32_t) * 2 * CHUNK);
+    memset(S.slow, 0, sizeof(int32_t) * 2 * (CHUNK / SLOW + 2 + CHUNK / HALF + 2));  // and S.half
+    int   slow = 0, half = 0, now = 0;
+    float bangs = 0;
+    for (int i = 0; i < VOICES; i++) {
+        voice_t* v = &S.v[i];
+        if (v->id < 0) continue;
+        now++;
+        if (v->wait >= n) {
+            v->wait -= n;
+            continue;
+        }
+        const int skip = v->wait, left = v->len - v->age, m = n - skip < left ? n - skip : left;
+        v->wait        = 0;
+        int32_t* out   = S.acc + 2 * skip;
+        switch (v->id) {
+            case SFX_BANG:
+            case SFX_BANG_FAR:
+            case SFX_CARBIDE: boom(v, out, m, skip, n), slow = 1, bangs += v->id == SFX_BANG_FAR ? 0.4f * v->level : v->level; break;
+            case SFX_ROCKET:
+            case SFX_CRACKLE:
+            case SFX_POP: {  // from the point at or after skip to the one after the chunk
+                const int k0 = (skip + HALF - 1) / HALF > 1 ? (skip + HALF - 1) / HALF : 1, last = (n - 1) / HALF + 1;
+                S.half[0] += v->cl, S.half[1] += v->cr;
+                if (v->id == SFX_ROCKET) whistle(v, S.half + 2 * k0, last - k0 + 1);
+                else ticks(v, S.half + 2 * k0, last - k0 + 1);
+                v->age += m, half = 1;
+                break;
+            }
+            case SFX_KNOCK: knock(v, out, m); break;
+            default: chip(v, out, m); break;
+        }
+        if (v->age >= v->len) v->id = -1;
+    }
+    // the bangs' slow points into the half-rate ones, those into the chunk:
+    // drawn straight between
+    for (int j = 0; slow && j <= (n - 1) / HALF + 1; j++) {
+        const int32_t* p = S.slow + 2 * (j * HALF >> SLOW_BITS);
+        const int      f = j * HALF & (SLOW - 1);
+        S.half[2 * j] += p[0] + ((p[2] - p[0]) * f >> SLOW_BITS), S.half[2 * j + 1] += p[1] + ((p[3] - p[1]) * f >> SLOW_BITS);
+    }
+    for (int i = 0; (half || slow) && i < n; i++) {
+        const int32_t* p = S.half + 2 * (i >> 1);  // HALF is 2
+        const int      f = i & 1;
+        S.acc[2 * i] += p[0] + ((p[2] - p[0]) * f >> 1), S.acc[2 * i + 1] += p[1] + ((p[3] - p[1]) * f >> 1);
+    }
+    if (now > S.most) S.most = now;
+    S.now = now, S.bangs = bangs;
 }
 
 void sfx_mix(int16_t* io, int frames) {
     if (__atomic_load_n(&S.v, __ATOMIC_ACQUIRE) == NULL) return;
-    // what came in since the last time: it starts `delay_ms` from here
+    // what came in since the last time: it starts `delay_ms` from here, after
+    // what is made already
     for (uint32_t t = S.tail; t != __atomic_load_n(&S.head, __ATOMIC_ACQUIRE); t++) {
-        take(&S.ring[t % RING]);
+        take(&S.ring[t % RING], CHUNK - S.pos);
         __atomic_store_n(&S.tail, t + 1, __ATOMIC_RELEASE);
     }
-    for (int at = 0; at < frames; at += CHUNK) {
-        const int n = frames - at < CHUNK ? frames - at : CHUNK;
-        memset(S.acc, 0, sizeof(int32_t) * 2 * (size_t)n);
-        memset(S.slow, 0, sizeof(int32_t) * 2 * (CHUNK / SLOW + 2 + CHUNK / HALF + 2));  // and S.half
-        int slow = 0, half = 0;
-        float bangs = 0;
-        int   now   = 0;
-        for (int i = 0; i < VOICES; i++) {
-            voice_t* v = &S.v[i];
-            if (v->id < 0) continue;
-            now++;
-            if (v->wait >= n) {
-                v->wait -= n;
-                continue;
-            }
-            const int skip = v->wait, left = v->len - v->age, m = n - skip < left ? n - skip : left;
-            v->wait        = 0;
-            int32_t* out   = S.acc + 2 * skip;
-            switch (v->id) {
-                case SFX_BANG:
-                case SFX_BANG_FAR:
-                case SFX_CARBIDE: boom(v, out, m, skip, n), slow = 1, bangs += v->id == SFX_BANG_FAR ? 0.4f * v->level : v->level; break;
-                case SFX_ROCKET:
-                case SFX_CRACKLE:
-                case SFX_POP: {  // from the point at or after skip to the one after the chunk
-                    const int k0 = (skip + HALF - 1) / HALF > 1 ? (skip + HALF - 1) / HALF : 1, last = (n - 1) / HALF + 1;
-                    S.half[0] += v->cl, S.half[1] += v->cr;
-                    if (v->id == SFX_ROCKET) whistle(v, S.half + 2 * k0, last - k0 + 1);
-                    else ticks(v, S.half + 2 * k0, last - k0 + 1);
-                    v->age += m, half = 1;
-                    break;
-                }
-                case SFX_KNOCK: knock(v, out, m); break;
-                default: chip(v, out, m); break;
-            }
-            if (v->age >= v->len) v->id = -1;
-        }
-        // the bangs' slow points into the half-rate ones, those into the chunk:
-        // drawn straight between
-        for (int j = 0; slow && j <= (n - 1) / HALF + 1; j++) {
-            const int32_t* p = S.slow + 2 * (j * HALF >> SLOW_BITS);
-            const int      f = j * HALF & (SLOW - 1);
-            S.half[2 * j] += p[0] + ((p[2] - p[0]) * f >> SLOW_BITS), S.half[2 * j + 1] += p[1] + ((p[3] - p[1]) * f >> SLOW_BITS);
-        }
-        for (int i = 0; (half || slow) && i < n; i++) {
-            const int32_t* p = S.half + 2 * (i >> 1);  // HALF is 2
-            const int      f = i & 1;
-            S.acc[2 * i] += p[0] + ((p[2] - p[0]) * f >> 1), S.acc[2 * i + 1] += p[1] + ((p[3] - p[1]) * f >> 1);
-        }
-        if (now > S.most) S.most = now;
-        S.now = now;
+    for (int at = 0; at < frames;) {
+        if (S.pos == CHUNK) render(), S.pos = 0;
+        const int      n   = frames - at < CHUNK - S.pos ? frames - at : CHUNK - S.pos;
+        const int32_t* acc = S.acc + 2 * S.pos;
+        int16_t*       o   = io + 2 * at;
+        at += n, S.pos += n;
         // the music under the bangs, and the limiter: at once down, slowly up
-        const float duck = 1 - DUCK * (bangs > 1 ? 1 : bangs);
-        if (now == 0 && S.duck == 1 && S.lim == 1) continue;  // the music as it is
-        int16_t* o = io + 2 * at;
+        const float duck = 1 - DUCK * (S.bangs > 1 ? 1 : S.bangs);
+        if (S.now == 0 && S.duck == 1 && S.lim == 1) continue;  // the music as it is
         if (duck == 1 && S.duck == 1 && S.lim == 1) {  // no bang: a plain sum, while it stays under the ceiling
             int over = 0;
             for (int i = 0; i < 2 * n; i++) {
-                const int32_t x = o[i] + S.acc[i];
+                const int32_t x = o[i] + acc[i];
                 over |= x > CEIL || x < -CEIL;
             }
             if (!over) {
-                for (int i = 0; i < 2 * n; i++) o[i] = (int16_t)(o[i] + S.acc[i]);
+                for (int i = 0; i < 2 * n; i++) o[i] = (int16_t)(o[i] + acc[i]);
                 continue;
             }
         }
         // a chunk at a time: the music's level goes straight from where it was
         // to where it goes; the limiter's too, but down at once when a peak
         // would pass the ceiling
-        const float part = (float)n / CHUNK;  // about right for a short chunk
+        const float part = (float)n / CHUNK;  // about right for a short piece
         const float d0 = S.duck, d1 = d0 + (duck - d0) * (duck < d0 ? S.down : S.up) * part;
         const float dd = (d1 - d0) / n;
         if (S.lim == 1) {  // in integers while the sum stays under the ceiling: the music's level in 2.30
             const int32_t q0 = (int32_t)(d0 * 1073741824.0f), dq = (int32_t)(dd * 1073741824.0f);
             int32_t       q = q0, over = 0;
             for (int i = 0; i < 2 * n; i += 2, q += dq) {
-                const int32_t k = q >> 15, l = S.acc[i] + (o[i] * k >> 15), r = S.acc[i + 1] + (o[i + 1] * k >> 15);
+                const int32_t k = q >> 15, l = acc[i] + (o[i] * k >> 15), r = acc[i + 1] + (o[i + 1] * k >> 15);
                 over |= l > CEIL || l < -CEIL || r > CEIL || r < -CEIL;
             }
             if (!over) {
                 q = q0;
                 for (int i = 0; i < 2 * n; i += 2, q += dq) {
                     const int32_t k = q >> 15;
-                    o[i] = (int16_t)(S.acc[i] + (o[i] * k >> 15)), o[i + 1] = (int16_t)(S.acc[i + 1] + (o[i + 1] * k >> 15));
+                    o[i] = (int16_t)(acc[i] + (o[i] * k >> 15)), o[i + 1] = (int16_t)(acc[i + 1] + (o[i + 1] * k >> 15));
                 }
                 S.duck = d1 > 0.9999f ? 1 : d1;
                 continue;
@@ -508,7 +521,7 @@ void sfx_mix(int16_t* io, int frames) {
         }
         float peak = 0, d = d0;
         for (int i = 0; i < 2 * n; i += 2, d += dd) {
-            const float l = o[i] * d + (float)S.acc[i], r = o[i + 1] * d + (float)S.acc[i + 1];
+            const float l = o[i] * d + (float)acc[i], r = o[i + 1] * d + (float)acc[i + 1];
             S.mix[i] = l, S.mix[i + 1] = r;
             const float al = l < 0 ? -l : l, ar = r < 0 ? -r : r;  // fmaxf and fabsf can be calls into the library
             peak = al > peak ? al : peak, peak = ar > peak ? ar : peak;
