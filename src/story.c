@@ -105,6 +105,7 @@ static struct {
 // carbide. The film fires the churn once, on the last drop's downbeat; C in
 // the encore or in the flight fires it again, on that one's clock
 #define CARB_RELOAD 3.0f     // seconds before it can fire again
+#define CARB_SHOWN  6.0f     // seconds the ball lies in the street: until the encore's camera is back with the crowd
 #define T_CARB_FILM T_DROP2  // the film's shot (film_sounds sends SFX_CARBIDE then)
 static struct {
     int      mode;  // 0 not fired, 1 in the encore, 2 in the flight
@@ -294,7 +295,7 @@ static void churn_on_street(void) {
     if (n == 0 || put_who[n - 1] != CHURN) return;
     stage_actor_t* c = all[n - 1];
     c->radius        = 0.45f;  // as crew_load has it
-    if (carb_age < 0 || carb_age >= CARB_RELOAD) return;  // loaded
+    if (carb_age < 0 || carb_age >= CARB_SHOWN) return;  // loaded, and the ball of the last shot picked up
     float       high;
     const float way = lid_way(carb_age, &high), turn = way / 0.10f, sr = sinf(turn), cr = cosf(turn);
     c->radius       = 0.45f + way + CHURN_MOUTH;  // the ball far down the street is seen, though the churn is not
@@ -1837,7 +1838,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         shot = &encore;
         memcpy(pos, encore.key->pos, 12), memcpy(at, encore.key->at, 12), focal = encore.key->focal;
         pos[0] += 1.2f * sinf(ft * 0.15f), pos[1] += 0.15f * sinf(ft * 0.23f);
-        if (carb_age >= 0 && carb_age < 6) {  // the churn fired: a cut to it and the ball's way, a pan with the ball, and up to the sky
+        if (carb_age >= 0 && carb_age < CARB_SHOWN) {  // the churn fired: a cut to it and the ball's way, a pan with the ball, and up to the sky
             float       mouth[3], high;
             const float a = carb_age, k = 1 - smooth(2.6f, 5.5f, a), way = lid_way(a, &high), with = smooth(0.3f, 1.6f, a);
             churn_mouth(mouth);
