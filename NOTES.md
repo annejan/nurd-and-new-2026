@@ -235,6 +235,41 @@ in a copy.
 - Memory on the badge: the pony story loaded 25 MB (set 19.6, the dark 4,
   the cast 1.3). Stay under that: `set.bin` at most 21 MB.
 
+## New Year's Eve the Dutch way (branch v3-carbide)
+
+The human, 2026-12-21: "yes but no cat sneaking oliebollen . . that's a bit
+much . . yes for CARBID". So no cat at the bowl.
+
+- Three new actors in `crew.bin` (`tools/space/crew.py`, after the cat, in the
+  strip of the texture at y 224 that was empty): `BOWL`, eight oliebollen in a
+  blue enamel bowl 0.25 m across (364 vertices at its finest); `BUBBLY`, a
+  green bottle with gold foil whose cork is a bone of its own; `CHURN`, a milk
+  churn on its side with a red ball in its mouth, also a bone. The eleven old
+  actors are byte for byte the same; the file went from 1 008 300 to
+  1 054 696 bytes. `desktop/castview --thing bowl|bubbly|churn`, `--move pop`.
+- The bowl stands at the bar's east end (`BOWL_X`, `src/story.c`) in the bar
+  shots from B(49), the crates' shots and the flight.
+- `HOLDER` (N_TALL) has the bubbly from the walk out on and pops it at
+  `T_MIDNIGHT` (`move_pop`, `src/moves.c`): the cork flies (its bone moved by
+  hand after `crew_add`, as `pack_down` does), foam sprays for a second and
+  drips (`foam()`), `SFX_POP` is sent 0.6 s ahead (`film_sounds`).
+- The churn lies in the street from the countdown on. B fires it in the
+  encore (no rocket on B any more) and in the flight (`story_key` takes B
+  while flying; `main/main.c` passes it): a flash that lights the street and
+  blooms, 14 particles of smoke that roll and hang 9 s, the ball bounces 18 m
+  down the street, the picture shakes for a second, the LEDs go white then
+  orange, `SFX_CARBIDE`. Again after `CARB_RELOAD` (3 s). In the encore the
+  camera looks down at it for 5 s, the ground being at the picture's edge.
+- The smoke and the foam take their particles from the snow, not from the
+  fireworks: `snow(t, less)`.
+- Cost on this PC, quickest of three `--bench`: the film 0.442 to 0.445 ms;
+  the bar shots (89.7 to 94.9 s) 0.548 to 0.565; midnight (112 to 115.5 s)
+  0.431 to 0.436; the encore after a B 0.408 to 0.475 (`--bench --keys qb`).
+  At 70 times: +1.2 ms in the bar shots, +0.4 at midnight, +4.6 for the 5 s
+  after a carbide shot.
+- `src/sfx.h` is shared with the sound branch; `src/sfx_none.c` is a weak stub
+  until it comes (SFX_LOG=1 prints the calls on the PC).
+
 ## Who owns which file
 
 | Part | Files |
@@ -424,3 +459,7 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
 - A store app that brings its data: the files come to the app's own folder, so
   look there first. Test that layout before the pull request. Source: 2.1.0.
   Badge: yes. Belongs: packaging.md.
+- Thin additive smoke in RGB565 turns green: at a low strength the 6 bits of
+  green outlast the 5 of red and blue. Give such a colour less green than
+  grey (0.84, 0.75, 0.87). Source: the carbide's smoke, `src/story.c`. Badge:
+  no. Belongs: display.md.
