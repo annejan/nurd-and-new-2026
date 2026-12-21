@@ -1087,7 +1087,8 @@ static struct {
     uint32_t start, last;  // ms
     burst_t  own[OWN_MAX];
 } play;
-static uint32_t waiting;  // seconds to midnight, while the film waits for it
+static uint32_t waiting, wait_ms;  // to midnight, while the film waits for it: whole seconds (the clock), ms (the LEDs)
+static uint32_t party_ms;          // story_party's time: its rockets keep to a grid from there, the same on every badge
 // A rocket of one's own, `now` seconds on the encore's or the flight's clock
 static void rocket(float now, int key);
 static struct {
@@ -1435,8 +1436,9 @@ static int all_sparks(void) {
     }
     // the fireworks last: there can be more of them than the stage shows
     if (play.on && play.by_itself) {  // the party after midnight: a rocket every few beats, more on the beat
-        const float now = (N.t_ms_encore - play.start) / 1000.0f;
-        while (now > play.rockets * 1.1f) rocket(now, "qpwoeirutyalskdj z mnbvc"[(play.rockets * 5) % 24]), play.rockets++;
+        const float now = (N.t_ms_encore - play.start) / 1000.0f, at = (int32_t)(party_ms - play.start) / 1000.0f;
+        if (now - at - play.rockets * 1.1f > 2) play.rockets = (int)((now - at) / 1.1f);  // back from the flight: not all that were missed at once
+        while (now > at + play.rockets * 1.1f) rocket(at + play.rockets * 1.1f, "qpwoeirutyalskdj z mnbvc"[(play.rockets * 5) % 24]), play.rockets++;
     }
     const int mine = np;
     foam();
@@ -2213,7 +2215,7 @@ void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float tur
         if (!in_air(fly.pos)) fly.pos[i] = was;
     }
     if (now - fly.rockets * 0.85f > 2) fly.rockets = (int)(now / 0.85f);  // back from the arcade: not all that were missed at once
-    while (now > fly.rockets * 0.85f) rocket(now, "qpwoeirutyalskdj z"[(fly.rockets * 7) % 18]), fly.rockets++;
+    while (now > fly.rockets * 0.85f) rocket(fly.rockets * 0.85f, "qpwoeirutyalskdj z"[(fly.rockets * 7) % 18]), fly.rockets++;
 }
 
 int story_key(uint32_t t_ms, int key) {
@@ -2222,6 +2224,7 @@ int story_key(uint32_t t_ms, int key) {
         if (carbid) carbide(t_ms);
         return carbid;
     }
+    if (waiting) return 0;  // the clock to midnight: no key starts anything
     if (!play.on) {
         if (t_ms < (uint32_t)(T_CARD * 1000)) return 0;
         play.on = 1, play.n = 0, play.start = t_ms, carb.mode = 0;
@@ -2273,6 +2276,16 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
         arcade_leds(rgb);
         return;
     }
+    if (waiting) {  // the wait for midnight: amber that pulses on each wall second, the same on every badge; one LED for each 5 minutes
+        const uint32_t film = (uint32_t)(T_MIDNIGHT * 1000), to_film = wait_ms > film ? wait_ms - film : 0;
+        const int      last = to_film < 120000, every = last ? 500 : 1000;  // the last 2 minutes before the film: red, twice as fast
+        const float    k = expf(-(float)((every - wait_ms % every) % every) / 150.0f);
+        const int      lit = (int)minf(6, to_film / 300000 + 1);
+        for (int i = 0; i < 6; i++)
+            if (i < lit) led(rgb[i], 0.06f + 0.94f * k, last ? 0.02f : 0.03f + 0.42f * k, last ? 0 : 0.04f * k);
+            else led(rgb[i], 0, 0, 0);
+        return;
+    }
     for (int i = 0; i < 6; i++) {
         uint8_t* o = rgb[i];
         if (carb_age >= 0 && carb_age < 3.2f) {  // the churn: all white, then an orange glow that dies
@@ -2304,15 +2317,19 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     }
 }
 
-void story_wait(uint32_t seconds_left) {
-    waiting = seconds_left;
+void story_wait_ms(uint32_t ms_left) {
+    waiting = (ms_left + 999) / 1000, wait_ms = ms_left;
 }
 float story_midnight_s(void) {
     return T_MIDNIGHT;
 }
+uint32_t story_card_ms(void) {
+    return (uint32_t)(T_CARD * 1000);
+}
 void story_party(uint32_t t_ms) {
+    if (play.on && play.by_itself) return;  // once: the first call's t_ms is where its rockets count from
     if (!play.on) story_key(t_ms, ' ');
-    play.by_itself = 1;
+    play.by_itself = 1, play.rockets = 0, party_ms = t_ms;
 }
 void story_party_stop(void) {
     play.on = play.n = play.by_itself = play.rockets = 0, carb.mode = 0;
