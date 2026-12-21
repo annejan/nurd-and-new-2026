@@ -923,9 +923,9 @@ static const shot_t shots[] = {
     {B(7.5f), who_street, KEYS(K(0, -1.75f, 1.6f, -0.75f, 1.5f, 1.15f, 0.15f, 1.0f), K(1, -1.45f, 1.6f, -0.6f, 1.5f, 1.2f, 0.15f, 1.0f)), L_NIGHT, ALONG},
     {B(9.75f), who_street, KEYS(K(0, 5.9f, 1.5f, -1.8f, 2.0f, 1.15f, -0.95f, 1.1f), K(1, 6.1f, 1.5f, -1.75f, 3.6f, 1.2f, -0.7f, 1.1f)), L_NIGHT, 0},
     // ---- the bell: he rings; nothing; he rings again, and reads
-    {B(11.75f), who_street, KEYS(K(0, 3.25f, 1.5f, -1.25f, 4.28f, 1.28f, -0.28f, 1.1f), K(1, 3.30f, 1.5f, -1.22f, 4.28f, 1.3f, -0.28f, 1.1f)), L_NIGHT, 0},
+    {B(11.75f), who_street, KEYS(K(0, 3.25f, 1.5f, -1.25f, 4.9f, 1.28f, -0.28f, 1.1f), K(1, 3.30f, 1.5f, -1.22f, 4.9f, 1.3f, -0.28f, 1.1f)), L_NIGHT, 0},  // the pale pane cut by the edge
     {B(12.75f), who_street, KEYS(K(0, 3.2f, 1.4f, -6.4f, 3.9f, 1.9f, 0, 1.0f), K(1, 3.2f, 1.4f, -6.2f, 3.9f, 1.9f, 0, 1.0f)), L_NIGHT, 0},
-    {B(13.25f), who_street, KEYS(K(0, 3.45f, 1.48f, -1.05f, 4.25f, 1.33f, -0.1f, 1.15f), K(1, 3.50f, 1.48f, -1.0f, 4.25f, 1.36f, -0.1f, 1.2f)), L_NIGHT, 0},
+    {B(13.25f), who_street, KEYS(K(0, 3.45f, 1.48f, -1.05f, 4.85f, 1.33f, -0.1f, 1.15f), K(1, 3.50f, 1.48f, -1.0f, 4.85f, 1.36f, -0.1f, 1.2f)), L_NIGHT, 0},
     {B(14.4f), who_street, KEYS(K(0, -1.75f, 1.45f, -0.80f, 0.1f, 1.22f, 0, 1.0f), K(1, -2.1f, 1.45f, -0.95f, 0.1f, 1.15f, 0, 1.0f)), L_NIGHT, ALONG},
     // ---- the window
     {B(15.75f), who_street, KEYS(K(0, 2.9f, 1.55f, -0.75f, 1.6f, 1.4f, -0.15f, 1.1f), K(1, 2.8f, 1.53f, -0.75f, 1.6f, 1.4f, -0.15f, 1.15f)), L_NIGHT, 0},
