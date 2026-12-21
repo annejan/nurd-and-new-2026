@@ -1,0 +1,520 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: MIT
+//
+// The sound effects, all made by code: a small synthesizer for each kind, a
+// pool of voices, and the mix over the music. See sfx.h and sfx_mix.h.
+//
+// Each voice adds its samples, as integers, to one buffer: the sum is the same
+// whatever voice slot a sound got, so the effects are the same, to the bit, for
+// the same requests. Floats inside a voice; no tables.
+
+#include "sfx_mix.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+static void* big_alloc(size_t n) {
+    return heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+#else
+static void* big_alloc(size_t n) {
+    return calloc(1, n);
+}
+#endif
+
+#define VOICES 32
+#define RING   64     // requests on their way; a power of two
+#define CHUNK  128    // frames mixed at a time
+#define LEVEL  0.32f  // the effects' master level, of full scale
+#define CEIL   30500  // the limiter keeps the sum under this
+#define DUCK   0.32f  // the music this much lower under the loudest bangs
+#define TAU    6.2831853f
+
+typedef struct {
+    uint8_t  id;
+    uint32_t delay_ms;
+    float    gain, pan, size;
+    uint32_t seed;
+} req_t;
+
+// A bang, far or near, and the carbide: noise through two low-pass poles, a
+// crack at its start, a thump that drops in pitch, a tail, and the echo off the
+// houses on the other side
+typedef struct {
+    float   crack, dcrack, body, dbody, tail, dtail, echo, decho;
+    float   lp, lp2, k, elp, ek, norm, enorm;
+    float   ph, inc, rinc, thump, dthump;
+    int32_t e1, e2;  // the echoes, in SLOW steps
+    float   a1, a2;
+    int32_t step, cl, cr;  // slow steps made; the last slow point, left and right
+} boom_t;
+// A rocket: a whistle that rises, with a hiss; or only a whoosh
+typedef struct {
+    float ph, inc, rinc, env, att, rise, lo, bp, f, rf, tone;
+    int   whoosh;
+} rise_t;
+// Crackle, and the fizz after a cork: short ticks of high noise, each to a side
+typedef struct {
+    float l, r, dec, prev, p, dp, body, dbody;
+    float ph, inc, rinc, pop, dpop;  // the cork's pop
+} tick_t;
+// A knock on the window: wood and glass, three damped tones
+typedef struct {
+    float ph[3], inc[3], a[3], d[3], click;
+} knock_t;
+// The arcade's blips: square waves, a sweep or a few notes
+typedef struct {
+    float   ph, inc, rinc, env, denv, duty, noise;
+    int32_t note_len, note_age;
+    int     note, notes;
+    float   note_inc[4];
+} chip_t;
+
+typedef struct {
+    int      id;  // -1: free
+    int32_t  wait, age, len;
+    float    gl, gr, el, er;  // direct and echo, left and right, with the level in them
+    float    gain, level;     // level: how loud it is now, for who is dropped
+    int32_t  cl, cr;          // a voice made at half the rate: its last point
+    uint32_t rng;
+    union {
+        boom_t  b;
+        rise_t  w;
+        tick_t  t;
+        knock_t k;
+        chip_t  c;
+    } u;
+} voice_t;
+
+static struct {
+    uint32_t          rate;
+    float             inv;
+    req_t*            ring;
+    volatile uint32_t head, tail;
+    voice_t*          v;
+    int32_t*          acc;   // CHUNK stereo frames
+    int32_t*          slow;  // the bangs' points, every SLOW frames: CHUNK / SLOW + 2
+    int32_t*          half;  // the points of the rockets and the crackle, every HALF frames: CHUNK / HALF + 2
+    float             duck, lim;
+    float             down, up, back;  // for a whole chunk: the music's level down and up, the limiter's back up
+    float*            mix;  // CHUNK stereo frames, music and effects, before the limiter
+    uint32_t          dropped, full;  // by the audio side; by the render side
+    int               most, now;
+} S;
+
+#define HALF      2  // rockets and crackle: made at half the rate, drawn straight between
+#define SLOW_BITS 3
+#define SLOW      (1 << SLOW_BITS)  // a bang's low parts are made at an eighth of the rate, and drawn straight between
+
+static inline uint32_t xs(uint32_t* r) {
+    uint32_t x = *r;
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    return *r = x;
+}
+static inline float noise(uint32_t* r) {  // -1 to 1
+    return (float)(int32_t)xs(r) * 4.656613e-10f;
+}
+static inline float uni(uint32_t* r) {  // 0 to 1
+    return (float)(xs(r) >> 8) * 5.9604645e-8f;
+}
+static float dec(float tau_s) {  // the factor a sample for a fall to 1/e in tau_s
+    return expf(-S.inv / tau_s);
+}
+static float dec2(float tau_s) {  // the same for a voice made at half the rate
+    return expf(-HALF * S.inv / tau_s);
+}
+static float pole(float hz) {  // a one-pole low-pass's factor
+    return 1 - expf(-TAU * hz * S.inv);
+}
+static inline float sine(float ph) {  // ph -1 to 1: about sin(pi ph)
+    return 4 * ph * (1 - fabsf(ph));
+}
+static inline float wrap(float ph) {
+    return ph >= 1 ? ph - 2 : ph;
+}
+static inline int32_t secs(float s) {
+    return (int32_t)(s * (float)S.rate);
+}
+
+int sfx_init(uint32_t rate) {
+    if (S.v != NULL) return 0;
+    char* m = big_alloc(sizeof(req_t) * RING + sizeof(voice_t) * VOICES + sizeof(int32_t) * 2 * (CHUNK + CHUNK / SLOW + 2 + CHUNK / HALF + 2) + sizeof(float) * 2 * CHUNK);
+    if (m == NULL) return -1;
+    S.ring = (req_t*)m;
+    S.v    = (voice_t*)(m + sizeof(req_t) * RING);
+    S.acc  = (int32_t*)(m + sizeof(req_t) * RING + sizeof(voice_t) * VOICES);
+    S.slow = S.acc + 2 * CHUNK;
+    S.half = S.slow + 2 * (CHUNK / SLOW + 2);
+    S.mix  = (float*)(S.half + 2 * (CHUNK / HALF + 2));
+    for (int i = 0; i < VOICES; i++) S.v[i].id = -1;
+    S.rate = rate, S.inv = 1.0f / (float)rate, S.duck = 1, S.lim = 1;
+    S.down = 1 - expf(-CHUNK * S.inv / 0.012f), S.up = 1 - expf(-CHUNK * S.inv / 0.35f), S.back = 1 - expf(-CHUNK * S.inv / 0.25f);
+    __atomic_store_n(&S.v, S.v, __ATOMIC_RELEASE);
+    return 0;
+}
+
+// ---- the render side: one producer at a time
+void sfx_play_ex(int id, uint32_t delay_ms, float gain, float pan, float size, uint32_t seed) {
+    if (__atomic_load_n(&S.v, __ATOMIC_ACQUIRE) == NULL || id < 0 || id >= SFX_ALL || !(gain > 0.001f)) return;
+    const uint32_t h = S.head;
+    if (h - __atomic_load_n(&S.tail, __ATOMIC_ACQUIRE) >= RING) {
+        S.full++;
+        return;
+    }
+    S.ring[h % RING] = (req_t){(uint8_t)id, delay_ms, gain > 1.5f ? 1.5f : gain, pan < -1 ? -1 : pan > 1 ? 1 : pan, size > 0.05f ? size : 0.05f, seed | 1};
+    __atomic_store_n(&S.head, h + 1, __ATOMIC_RELEASE);
+}
+void sfx_play(int id, uint32_t delay_ms, float gain, float pan) {
+    uint32_t g, p;  // the same request, the same sound
+    memcpy(&g, &gain, 4), memcpy(&p, &pan, 4);
+    sfx_play_ex(id, delay_ms, gain, pan, 1, (uint32_t)id * 2654435761u ^ delay_ms * 40503u ^ g ^ (p << 7));
+}
+
+// ---- the audio side
+static void start(voice_t* v, const req_t* q) {
+    const float s = q->size, g = q->gain * LEVEL * 32767;
+    const float a = (q->pan + 1) * (TAU / 8);  // as loud in the middle as at a side
+    memset(&v->u, 0, sizeof(v->u));
+    v->id = q->id, v->age = 0, v->rng = q->seed, v->gain = q->gain, v->level = q->gain;
+    v->gl = g * cosf(a), v->gr = g * sinf(a), v->el = v->er = 0, v->cl = v->cr = 0;
+    const float hi = HALF * S.inv;  // a second, in steps of a voice made at half the rate
+    for (int i = 0; i < 3; i++) xs(&v->rng);
+    uint32_t* r = &v->rng;
+    switch (q->id) {
+        case SFX_BANG:
+        case SFX_BANG_FAR:
+        case SFX_CARBIDE: {
+            boom_t*   b    = &v->u.b;
+            const int far  = q->id == SFX_BANG_FAR, carb = q->id == SFX_CARBIDE;
+            const float sz = carb ? 1 : s < 0.4f ? 0.4f : s > 1.8f ? 1.8f : s;
+            // all but the crack at an eighth of the rate (SLOW): it is all low
+            b->crack = far ? 0.08f : carb ? 1.0f : 0.55f, b->dcrack = dec(far ? 0.012f : carb ? 0.010f : 0.004f);
+            b->body = 1, b->dbody = dec((1.0f / SLOW) * (carb ? 0.45f * s : 0.10f + 0.14f * sz));
+            b->tail = carb ? 0.55f : 0.30f, b->dtail = dec((1.0f / SLOW) * (carb ? 1.6f * s : 0.18f + 0.38f * sz));
+            b->k     = pole(SLOW * (carb ? 260 : far ? 170 / sz : 620 / sz));
+            b->ek    = pole(SLOW * (carb ? 160 : far ? 120 / sz : 330 / sz));
+            b->norm = 0.9f / sqrtf(b->k), b->enorm = 1.1f / sqrtf(b->ek);  // low-passed noise is quieter: as loud again
+            const float hz = carb ? 46 : 80 / sz;
+            b->inc = 2 * hz * SLOW * S.inv, b->rinc = expf(logf(0.55f) * SLOW * S.inv / 0.35f);
+            b->thump = far ? 0.15f : carb ? 1.3f : 0.8f, b->dthump = dec((1.0f / SLOW) * (carb ? 0.35f : 0.06f + 0.08f * sz));
+            const float e1 = carb ? 0.22f + 0.08f * uni(r) : far ? 0.17f + 0.08f * uni(r) : 0.08f + 0.07f * uni(r);
+            b->e1 = secs(e1) / SLOW, b->e2 = secs(e1 * 2.3f + 0.03f) / SLOW;
+            b->a1 = far ? 0.6f : 0.42f, b->a2 = far ? 0.35f : 0.2f;
+            b->decho = dec((1.0f / SLOW) * (carb ? 0.9f * s : 0.16f + 0.25f * sz));
+            v->len = secs(carb ? 6.0f * s : (far ? 0.9f : 0.6f) + 1.6f * sz);
+            v->el = g * 0.9f * sinf(a), v->er = g * 0.9f * cosf(a);  // the houses send it back from the other side
+            break;
+        }
+        case SFX_ROCKET: {
+            rise_t* w = &v->u.w;
+            w->rise   = 1.25f * s;
+            w->whoosh = (xs(r) % 3) == 0;  // one in three
+            const float f0 = 620 + 380 * uni(r), f1 = f0 * (2.6f + 0.9f * uni(r));
+            w->inc = 2 * f0 * hi, w->rinc = expf(logf(f1 / f0) * hi / w->rise);
+            w->f = 2 * sinf(TAU / 2 * 350 * hi), w->rf = expf(logf(5.0f) * hi / w->rise);
+            w->att = 1 - dec2(w->whoosh ? 0.25f : 0.05f), w->tone = 0.7f;
+            v->len = secs(w->rise + 0.06f);
+            break;
+        }
+        case SFX_CRACKLE:
+        case SFX_POP: {
+            tick_t* t = &v->u.t;
+            const int pop = q->id == SFX_POP;
+            t->dec  = dec2(pop ? 0.0004f : 0.0003f);
+            t->p    = (pop ? 110 : 200) * hi, t->dp = dec2(pop ? 0.5f : 0.7f * s);  // ticks a second, fewer later
+            t->body = pop ? 0.18f : 0, t->dbody = dec2(0.45f);                      // the fizz's hiss
+            if (pop) t->inc = 2 * 950 * hi, t->rinc = dec2(0.03f), t->pop = 1.1f, t->dpop = dec2(0.018f);
+            v->len = secs(pop ? 1.6f : 1.4f * s);
+            break;
+        }
+        case SFX_KNOCK: {
+            knock_t*           k    = &v->u.k;
+            static const float hz[3] = {190, 1350, 3100}, amp[3] = {0.9f, 0.45f, 0.22f}, tau[3] = {0.028f, 0.014f, 0.006f};
+            for (int i = 0; i < 3; i++) k->inc[i] = 2 * hz[i] * (0.94f + 0.12f * uni(r)) * S.inv, k->a[i] = amp[i], k->d[i] = dec(tau[i]);
+            k->click = 0.5f;
+            v->len   = secs(0.18f);
+            break;
+        }
+        default: {  // the arcade: square waves
+            chip_t* c = &v->u.c;
+            c->duty = 0.5f, c->env = 0.55f, c->notes = 1, c->rinc = 1;
+            float hz[4] = {440, 0, 0, 0}, len = 0.15f;
+            if (q->id == SFX_JUMP) hz[0] = 260, c->rinc = expf(logf(3.0f) * S.inv / 0.14f), len = 0.16f, c->denv = dec(0.12f);
+            else if (q->id == SFX_HIT) hz[0] = 330, c->rinc = expf(logf(70 / 330.0f) * S.inv / 0.22f), len = 0.24f, c->denv = dec(0.12f), c->noise = 0.5f, c->duty = 0.35f;
+            else if (q->id == SFX_CATCH) hz[0] = 988, hz[1] = 1319, c->notes = 2, len = 0.05f, c->denv = dec(0.12f), c->duty = 0.25f;
+            else hz[0] = 523, hz[1] = 659, hz[2] = 784, hz[3] = 1047, c->notes = 4, len = 0.065f, c->denv = dec(0.35f);  // the score
+            for (int i = 0; i < 4; i++) c->note_inc[i] = hz[i] * S.inv;
+            c->inc = c->note_inc[0], c->note_len = secs(len);
+            v->len = c->note_len * c->notes + (q->id == SFX_SCORE || q->id == SFX_CATCH ? secs(0.08f) : 0);
+            break;
+        }
+    }
+}
+
+// A point of a voice made at half the rate, kept for the next chunk's first
+#define POINT(d, e)                                          \
+    do {                                                     \
+        cl = (int32_t)((d) * gl + (e) * el);                 \
+        cr = (int32_t)((d) * gr + (e) * er);                 \
+        out[2 * i] += cl, out[2 * i + 1] += cr;              \
+    } while (0)
+#define PUT(d, e)                                       \
+    do {                                                \
+        out[2 * i] += (int32_t)((d) * gl + (e) * el);     \
+        out[2 * i + 1] += (int32_t)((d) * gr + (e) * er); \
+    } while (0)
+
+// skip: where in the chunk it starts; m samples of it; slow: the chunk's slow
+// points (n / SLOW + 2), the first the one it ended the last chunk with
+static void boom(voice_t* v, int32_t* out, int m, int skip, int n) {
+    boom_t      b  = v->u.b;
+    const float gl = v->gl, gr = v->gr, el = v->el, er = v->er;
+    uint32_t    r  = v->rng;
+    int32_t*    sl = S.slow;
+    if (b.crack > 0.001f) {  // the crack: all of it, at the full rate
+        for (int i = 0; i < m; i++) {
+            const float d = noise(&r) * b.crack;
+            out[2 * i] += (int32_t)(d * gl), out[2 * i + 1] += (int32_t)(d * gr);
+            b.crack *= b.dcrack;
+        }
+    }
+    sl[0] += b.cl, sl[1] += b.cr;
+    const int last = (n - 1) / SLOW + 1;
+    for (int k = (skip + SLOW - 1) / SLOW > 1 ? (skip + SLOW - 1) / SLOW : 1; k <= last; k++) {
+        b.lp += b.k * (noise(&r) - b.lp), b.lp2 += b.k * (b.lp - b.lp2), b.elp += b.ek * (b.lp2 - b.elp);
+        if (b.step == b.e1) b.echo += b.a1;
+        if (b.step == b.e2) b.echo += b.a2;
+        b.step++;
+        float d = b.lp2 * (b.body + b.tail) * b.norm;
+        if (b.thump > 0.001f) {
+            b.ph = wrap(b.ph + b.inc), b.inc *= b.rinc;
+            d += sine(b.ph) * b.thump, b.thump *= b.dthump;
+        }
+        const float e = b.elp * b.echo * b.enorm;
+        b.cl = (int32_t)(d * gl + e * el), b.cr = (int32_t)(d * gr + e * er);
+        sl[2 * k] += b.cl, sl[2 * k + 1] += b.cr;
+        b.body *= b.dbody, b.tail *= b.dtail, b.echo *= b.decho;
+    }
+    v->age += m;
+    if (v->len - v->age < secs(0.1f)) b.tail *= 0.7f, b.echo *= 0.7f, b.body *= 0.7f;  // the last 0.1 s: softly out
+    v->u.b = b, v->rng = r;
+    v->level = v->gain * (b.body + b.tail + b.thump * 0.5f + b.echo * 0.5f);
+}
+
+// out: the voice's first point in the half-rate buffer; n points
+static void whistle(voice_t* v, int32_t* out, int n) {
+    rise_t        w  = v->u.w;
+    const float   gl = v->gl, gr = v->gr, el = 0, er = 0;
+    int32_t       age = v->age, cl = v->cl, cr = v->cr;
+    uint32_t      r   = v->rng;
+    const int32_t fade = v->len - secs(0.08f);
+    const float   att = w.att, rel = w.att * 8;
+    if (w.whoosh) {  // a state-variable filter on noise, its middle rising
+        for (int i = 0; i < n; i++, age += HALF) {
+            w.env += ((age < fade) - w.env) * (age < fade ? att : rel);
+            w.lo += w.f * w.bp;
+            w.bp += w.f * (noise(&r) - w.lo - 0.7f * w.bp);
+            w.f *= w.rf;
+            POINT(w.env * 0.9f * w.bp, 0);
+        }
+    } else {  // a tone that rises
+        for (int i = 0; i < n; i++, age += HALF) {
+            w.env += ((age < fade) - w.env) * (age < fade ? att : rel);
+            w.ph = wrap(w.ph + w.inc), w.inc *= w.rinc;
+            POINT(w.env * w.tone * sine(w.ph), 0);
+        }
+    }
+    v->u.w = w, v->rng = r, v->cl = cl, v->cr = cr, v->level = v->gain * w.env * 0.6f;
+}
+
+// The same: n points at half the rate
+static void ticks(voice_t* v, int32_t* out, int n) {
+    tick_t      t  = v->u.t;
+    const float gl = v->gl, gr = v->gr, el = v->gr, er = v->gl;  // "echo": the other side, for ticks that come from there
+    int32_t     age = v->age, cl = v->cl, cr = v->cr;
+    uint32_t    r   = v->rng;
+    const float in  = 1.0f / (float)secs(0.08f);
+    for (int i = 0; i < n; i++, age += HALF) {
+        const uint32_t u = xs(&r);  // one number for the noise and for the tick
+        const float    x = (float)(int32_t)u * 4.656613e-10f, hp = x - t.prev;
+        t.prev = x;
+        if ((float)(u & 0xFFFF) * (1 / 65536.0f) < t.p) {  // a tick: how loud, and to which side
+            const float k = 0.25f + 0.75f * (float)(u >> 24) * (1 / 255.0f);
+            if (u & 0x10000) t.l = k;
+            else t.r = k;
+        }
+        float d = hp * t.l + t.body * x, e = hp * t.r;
+        if (t.pop > 0.001f) {
+            t.ph = wrap(t.ph + t.inc), t.inc *= t.rinc;
+            d += sine(t.ph) * t.pop, e += sine(t.ph) * t.pop, t.pop *= t.dpop;
+        }
+        const float soft = age < secs(0.08f) && t.body > 0 ? age * in : 1;  // the fizz comes up after the pop
+        POINT(d * soft, e * soft);
+        t.l *= t.dec, t.r *= t.dec, t.p *= t.dp, t.body *= t.dbody;
+    }
+    if (t.l < 1e-5f) t.l = 0;  // never into the denormals: they are slow
+    if (t.r < 1e-5f) t.r = 0;
+    v->u.t = t, v->rng = r, v->cl = cl, v->cr = cr, v->level = v->gain * (t.p * 75 + t.pop + t.body);
+}
+
+static void knock(voice_t* v, int32_t* out, int n) {
+    knock_t     k  = v->u.k;
+    const float gl = v->gl, gr = v->gr, el = 0, er = 0;
+    uint32_t    r  = v->rng;
+    for (int i = 0; i < n; i++) {
+        float d = noise(&r) * k.click;
+        k.click *= 0.93f;
+        for (int j = 0; j < 3; j++) k.ph[j] = wrap(k.ph[j] + k.inc[j]), d += sine(k.ph[j]) * k.a[j], k.a[j] *= k.d[j];
+        PUT(d, 0);
+    }
+    if (k.click < 1e-5f) k.click = 0;
+    v->u.k = k, v->age += n, v->rng = r, v->level = v->gain * k.a[0];
+}
+
+static void chip(voice_t* v, int32_t* out, int n) {
+    chip_t      c  = v->u.c;
+    const float gl = v->gl, gr = v->gr, el = 0, er = 0;
+    uint32_t    r  = v->rng;
+    for (int i = 0; i < n; i++) {
+        if (++c.note_age >= c.note_len && c.note + 1 < c.notes) c.note_age = 0, c.inc = c.note_inc[++c.note];
+        c.ph += c.inc, c.inc *= c.rinc;
+        if (c.ph >= 1) c.ph -= 1;
+        float d = c.ph < c.duty ? 1 : -1;
+        if (c.noise > 0) d = d * (1 - c.noise) + noise(&r) * c.noise;
+        PUT(d * c.env, 0);
+        c.env *= c.denv;
+    }
+    v->u.c = c, v->age += n, v->rng = r, v->level = v->gain * c.env;
+}
+
+// A request into a voice: a free one, or the quietest's when it is quieter
+static void take(const req_t* q) {
+    voice_t* best = NULL;
+    for (int i = 0; i < VOICES; i++) {
+        voice_t* v = &S.v[i];
+        if (v->id < 0) {
+            best = v;
+            break;
+        }
+        if (best == NULL || v->level < best->level) best = v;
+    }
+    if (best->id >= 0 && best->level >= q->gain) {
+        S.dropped++;
+        return;
+    }
+    if (best->id >= 0) S.dropped++;
+    start(best, q);
+    best->wait = (int32_t)((uint64_t)q->delay_ms * S.rate / 1000);
+}
+
+void sfx_mix(int16_t* io, int frames) {
+    if (S.v == NULL) return;
+    // what came in since the last time: it starts `delay_ms` from here
+    for (uint32_t t = S.tail; t != __atomic_load_n(&S.head, __ATOMIC_ACQUIRE); t++) {
+        take(&S.ring[t % RING]);
+        __atomic_store_n(&S.tail, t + 1, __ATOMIC_RELEASE);
+    }
+    for (int at = 0; at < frames; at += CHUNK) {
+        const int n = frames - at < CHUNK ? frames - at : CHUNK;
+        memset(S.acc, 0, sizeof(int32_t) * 2 * (size_t)n);
+        memset(S.slow, 0, sizeof(int32_t) * 2 * (CHUNK / SLOW + 2 + CHUNK / HALF + 2));  // and S.half
+        int slow = 0, half = 0;
+        float bangs = 0;
+        int   now   = 0;
+        for (int i = 0; i < VOICES; i++) {
+            voice_t* v = &S.v[i];
+            if (v->id < 0) continue;
+            now++;
+            if (v->wait >= n) {
+                v->wait -= n;
+                continue;
+            }
+            const int skip = v->wait, left = v->len - v->age, m = n - skip < left ? n - skip : left;
+            v->wait        = 0;
+            int32_t* out   = S.acc + 2 * skip;
+            switch (v->id) {
+                case SFX_BANG:
+                case SFX_BANG_FAR:
+                case SFX_CARBIDE: boom(v, out, m, skip, n), slow = 1, bangs += v->id == SFX_BANG_FAR ? 0.4f * v->level : v->level; break;
+                case SFX_ROCKET:
+                case SFX_CRACKLE:
+                case SFX_POP: {  // from the point at or after skip to the one after the chunk
+                    const int k0 = (skip + HALF - 1) / HALF > 1 ? (skip + HALF - 1) / HALF : 1, last = (n - 1) / HALF + 1;
+                    S.half[0] += v->cl, S.half[1] += v->cr;
+                    if (v->id == SFX_ROCKET) whistle(v, S.half + 2 * k0, last - k0 + 1);
+                    else ticks(v, S.half + 2 * k0, last - k0 + 1);
+                    v->age += m, half = 1;
+                    break;
+                }
+                case SFX_KNOCK: knock(v, out, m); break;
+                default: chip(v, out, m); break;
+            }
+            if (v->age >= v->len) v->id = -1;
+        }
+        // the bangs' slow points into the half-rate ones, those into the chunk:
+        // drawn straight between
+        for (int j = 0; slow && j <= (n - 1) / HALF + 1; j++) {
+            const int32_t* p = S.slow + 2 * (j * HALF >> SLOW_BITS);
+            const int      f = j * HALF & (SLOW - 1);
+            S.half[2 * j] += p[0] + ((p[2] - p[0]) * f >> SLOW_BITS), S.half[2 * j + 1] += p[1] + ((p[3] - p[1]) * f >> SLOW_BITS);
+        }
+        for (int i = 0; (half || slow) && i < n; i++) {
+            const int32_t* p = S.half + 2 * (i >> 1);  // HALF is 2
+            const int      f = i & 1;
+            S.acc[2 * i] += p[0] + ((p[2] - p[0]) * f >> 1), S.acc[2 * i + 1] += p[1] + ((p[3] - p[1]) * f >> 1);
+        }
+        if (now > S.most) S.most = now;
+        S.now = now;
+        // the music under the bangs, and the limiter: at once down, slowly up
+        const float duck = 1 - DUCK * (bangs > 1 ? 1 : bangs);
+        if (now == 0 && S.duck == 1 && S.lim == 1) continue;  // the music as it is
+        int16_t* o = io + 2 * at;
+        if (duck == 1 && S.duck == 1 && S.lim == 1) {  // no bang: a plain sum, while it stays under the ceiling
+            int over = 0;
+            for (int i = 0; i < 2 * n; i++) {
+                const int32_t x = o[i] + S.acc[i];
+                over |= x > CEIL || x < -CEIL;
+            }
+            if (!over) {
+                for (int i = 0; i < 2 * n; i++) o[i] = (int16_t)(o[i] + S.acc[i]);
+                continue;
+            }
+        }
+        // a chunk at a time: the music's level goes straight from where it was
+        // to where it goes; the limiter's too, but down at once when a peak
+        // would pass the ceiling
+        const float part = (float)n / CHUNK;  // about right for a short chunk
+        const float d0 = S.duck, d1 = d0 + (duck - d0) * (duck < d0 ? S.down : S.up) * part;
+        const float dd = (d1 - d0) / n;
+        float       peak = 0, d = d0;
+        for (int i = 0; i < 2 * n; i += 2, d += dd) {
+            const float l = o[i] * d + (float)S.acc[i], r = o[i + 1] * d + (float)S.acc[i + 1];
+            S.mix[i] = l, S.mix[i + 1] = r;
+            const float al = l < 0 ? -l : l, ar = r < 0 ? -r : r;  // fmaxf and fabsf can be calls into the library
+            peak = al > peak ? al : peak, peak = ar > peak ? ar : peak;
+        }
+        const float g0 = S.lim;
+        float       g1 = g0 + (1 - g0) * S.back * part, g = g0;
+        if (peak * g1 > CEIL) g1 = CEIL / peak;
+        if (g1 < g0) g = g1;  // down: at once
+        const float dg = (g1 - g) / n;
+        for (int i = 0; i < 2 * n; i += 2, g += dg) {
+            // under the ceiling: g at most CEIL / peak all through. Rounded, without a branch
+            o[i] = (int16_t)((int32_t)(S.mix[i] * g + 32768.5f) - 32768), o[i + 1] = (int16_t)((int32_t)(S.mix[i + 1] * g + 32768.5f) - 32768);
+        }
+        S.duck = d1 > 0.9999f ? 1 : d1, S.lim = g1 > 0.9999f ? 1 : g1;
+    }
+}
+
+int sfx_voices(void) {
+    return S.now;
+}
+uint32_t sfx_dropped(void) {
+    return S.dropped + S.full;
+}
+int sfx_most(void) {
+    return S.most;
+}
