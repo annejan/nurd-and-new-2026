@@ -34,6 +34,7 @@
 #include "esp_system.h"
 #include <sys/time.h>
 #include "bsp/storage.h"
+#include "arcade.h"
 #include "badge_hid_host.h"
 #include "demo.h"
 #include "meter.h"
@@ -409,10 +410,11 @@ static float stick(uint8_t v) {  // 128 is the middle; the first bit does nothin
     const float f = (v - 127.5f) / 127.5f, a = f < 0 ? -f : f;
     return a < 0.18f ? 0 : (a - 0.18f) / 0.82f * (f < 0 ? -1 : 1);
 }
+static uint32_t pad_was;  // the gamepad's buttons at the last picture: what is pressed now is new
+static int      mx, my;   // where the mouse was
 // One picture's way. True: somebody steers. *land: the gamepad wants to go down
 static bool fly_step(uint32_t ms, bool* land) {
     static bool usb, mouse;
-    static int  mx, my;
     if (!usb) {  // USB starts with the first flight: the film does not need it
         usb = true;
         QueueHandle_t queue = NULL;
@@ -428,6 +430,7 @@ static bool fly_step(uint32_t ms, bool* land) {
         if (mouse && (st.mouse_x != mx || st.mouse_y != my)) story_fly_look((st.mouse_x - mx) * 0.0022f, (st.mouse_y - my) * -0.0022f), used = true;
         mouse = true, mx = st.mouse_x, my = st.mouse_y;
         ahead += (float)st.mouse.buttons.button1 - (float)st.mouse.buttons.button2;
+        if (st.mouse_pressed & 1 && story_at_arcade()) arcade_start();  // a click on the arcade machine
     }
     if (st.gamepad_seen && st.gamepad.valid) {
         const gamepad_report_t* g = &st.gamepad;
@@ -436,10 +439,39 @@ static bool fly_step(uint32_t ms, bool* land) {
         ahead -= ly, right += lx, turn += rx, look -= ry, up += climb;
         ahead += (float)g->dpad_up - (float)g->dpad_down, turn += (float)g->dpad_right - (float)g->dpad_left;
         used |= lx != 0 || ly != 0 || rx != 0 || ry != 0 || climb != 0 || g->buttons.val != 0;
-        *land = g->buttons.start;
+        gamepad_report_t was = {0};
+        was.buttons.val = pad_was, pad_was = g->buttons.val;
+        *land = g->buttons.start && !was.buttons.start;
+        if (g->buttons.a && !was.buttons.a && story_at_arcade()) arcade_start();
     }
 #define ONE(v) ((v) < -1 ? -1 : (v) > 1 ? 1 : (v))
     story_fly_move(ms, ONE(ahead), ONE(right), ONE(up), ONE(turn), ONE(look));
+    return used;
+}
+
+// ---- The arcade machine's game (src/arcade.h): the keys of the flight, the
+// gamepad's d-pad, stick and A. Start or B: back to the flight
+static int      typed;    // a key typed since the last picture, for the three letters
+static uint32_t game_ms;  // the last picture's time, 0: the first
+static bool     game_step(uint32_t ms) {
+    static badge_hid_state_t st;
+    badge_hid_take_state(&st, true, true);
+    const bool letters = !arcade_typing();  // then W, A, S, D and space are letters, not buttons
+    unsigned   held    = (go & GO_LEFT || (letters && go & GO_A) ? ARC_LEFT : 0) | (go & GO_RIGHT || (letters && go & GO_D) ? ARC_RIGHT : 0) |
+                    (go & GO_UP || (letters && go & GO_W) ? ARC_UP : 0) | (go & GO_DOWN || (letters && go & GO_S) ? ARC_DOWN : 0) | (letters && go & GO_SPACE ? ARC_JUMP : 0);
+    bool used = go != 0 || typed != 0;
+    if (st.mouse_seen) mx = st.mouse_x, my = st.mouse_y;  // the mouse does not play: the flight's view stays where it was
+    if (st.gamepad_seen && st.gamepad.valid) {
+        const gamepad_report_t* g   = &st.gamepad;
+        gamepad_report_t        was = {0};
+        was.buttons.val = pad_was, pad_was = g->buttons.val;
+        held |= (g->buttons.left ? ARC_LEFT : 0) | (g->buttons.right ? ARC_RIGHT : 0) | (g->buttons.up ? ARC_UP : 0) | (g->buttons.down ? ARC_DOWN : 0) | (g->buttons.a ? ARC_JUMP : 0);
+        used |= g->buttons.val != 0;
+        if ((g->buttons.start && !was.buttons.start) || (g->buttons.b && !was.buttons.b)) arcade_stop();
+    }
+    arcade_input(held, typed);
+    arcade_step(game_ms ? (ms - game_ms) / 1000.0f : 0);
+    typed = 0, game_ms = ms;
     return used;
 }
 
@@ -666,6 +698,7 @@ void app_main(void) {
         else mkdir(OWN_FILES, 0777);
         strcpy(log, in_data_dir("log.txt")), strcpy(old, in_data_dir("log.old.txt"));
         tpk_sdlog_start(log, old);
+        arcade_scores_file(in_data_dir("arcade.txt"));  // the arcade machine's best five
     }
 
     const esp_app_desc_t* app = esp_app_get_description();
@@ -819,12 +852,25 @@ void app_main(void) {
             }
             if (event.type == INPUT_EVENT_TYPE_NAVIGATION && event.args_navigation.state &&
                 event.args_navigation.key == BSP_INPUT_NAVIGATION_KEY_ESC) {
+                if (arcade_active()) {
+                    arcade_stop();  // back to the flight, at the machine
+                    continue;
+                }
                 phase_end(&phase);
                 leave();
             }
+            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && arcade_typing() && event.args_keyboard.ascii > 0) {
+                const int c = event.args_keyboard.ascii;
+                typed       = c == '\n' || c == '\r' ? 13 : c == 127 || c == '\b' ? 8 : c;
+            }
             if (event.type == INPUT_EVENT_TYPE_SCANCODE) {
                 const unsigned code = event.args_scancode.scancode;
-                if (code == BSP_INPUT_SCANCODE_F && now_ms > 0) {
+                if (code == BSP_INPUT_SCANCODE_F && arcade_active()) {
+                    if (!arcade_typing()) arcade_stop();  // an F among the three letters is a letter
+                } else if (code == BSP_INPUT_SCANCODE_E && story_at_arcade()) {
+                    arcade_start(), game_ms = 0;
+                    ESP_LOGI(TAG, "Plays the arcade machine");
+                } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0) {
                     story_fly(!story_flying(), (uint32_t)(esp_timer_get_time() / 1000));
                     go = 0, encore_us = 0, steered_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "%s", story_flying() ? "Takes off" : "Lands");
@@ -859,8 +905,11 @@ void app_main(void) {
             continue;
         }
         const int64_t  t0   = esp_timer_get_time();
-        if (story_flying()) {
+        if (story_flying() && arcade_active()) {
+            if (game_step((uint32_t)(t0 / 1000))) steered_us = t0;
+        } else if (story_flying()) {
             bool land = false;
+            game_ms = 0;
             if (fly_step((uint32_t)(t0 / 1000), &land)) steered_us = t0;
             if (land) story_fly(0, 0);
             else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // five minutes and nobody steers
