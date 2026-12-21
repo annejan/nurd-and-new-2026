@@ -1715,7 +1715,7 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
         return;
     }
     if (fly.on) {
-        if (fly.at_arcade) show(f, W_PLAY, -1, 410, 1, yellow);
+        if (fly.at_arcade) show(f, W_PLAY, -1, 34, 1, yellow);  // over the machine, not on its screen
         else show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
         return;
     }

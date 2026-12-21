@@ -30,36 +30,43 @@ static void box(const arcade_canvas_t* c, int x, int y, int w, int h, int colour
     c->box(c->to, x, y, w, h, colour);
 }
 
-// Letters and digits of 3 x 5 dots, a row a number, the left dot the highest bit
-static const uint8_t *glyph(int ch) {
-    static const uint8_t digit[10][5] = {{7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 3, 1, 7}, {5, 5, 7, 1, 1}, {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
-    static const uint8_t letter[26][5] = {
-        {2, 5, 7, 5, 5}, {6, 5, 6, 5, 6}, {3, 4, 4, 4, 3}, {6, 5, 5, 5, 6}, {7, 4, 6, 4, 7}, {7, 4, 6, 4, 4}, {3, 4, 5, 5, 3}, {5, 5, 7, 5, 5}, {7, 2, 2, 2, 7},
-        {1, 1, 1, 5, 2}, {5, 5, 6, 5, 5}, {4, 4, 4, 4, 7}, {5, 7, 7, 5, 5}, {6, 5, 5, 5, 5}, {2, 5, 5, 5, 2}, {6, 5, 6, 4, 4}, {2, 5, 5, 6, 3}, {6, 5, 6, 5, 5},
-        {3, 4, 2, 1, 6}, {7, 2, 2, 2, 2}, {5, 5, 5, 5, 7}, {5, 5, 5, 5, 2}, {5, 5, 7, 7, 5}, {5, 5, 2, 5, 5}, {5, 5, 2, 2, 2}, {7, 1, 2, 4, 7}};
-    static const uint8_t bang[5] = {2, 2, 2, 0, 2}, dash[5] = {0, 0, 7, 0, 0}, colon[5] = {0, 2, 0, 2, 0};
+// Letters and digits of 3 x 5 dots, a row a number, the left dot the highest
+// bit; M, N, W are wider (the first number: how wide)
+static const uint8_t* glyph(int ch) {
+    static const uint8_t digit[10][6] = {{3, 7, 5, 5, 5, 7}, {3, 2, 6, 2, 2, 7}, {3, 7, 1, 7, 4, 7}, {3, 7, 1, 3, 1, 7}, {3, 5, 5, 7, 1, 1},
+                                         {3, 7, 4, 7, 1, 7}, {3, 7, 4, 7, 5, 7}, {3, 7, 1, 1, 2, 2}, {3, 7, 5, 7, 5, 7}, {3, 7, 5, 7, 1, 7}};
+    static const uint8_t letter[26][6] = {
+        {3, 2, 5, 7, 5, 5},      {3, 6, 5, 6, 5, 6}, {3, 3, 4, 4, 4, 3},      {3, 6, 5, 5, 5, 6},     {3, 7, 4, 6, 4, 7}, {3, 7, 4, 6, 4, 4}, {3, 3, 4, 5, 5, 3},
+        {3, 5, 5, 7, 5, 5},      {3, 7, 2, 2, 2, 7}, {3, 1, 1, 1, 5, 2},      {3, 5, 5, 6, 5, 5},     {3, 4, 4, 4, 4, 7}, {5, 17, 27, 21, 17, 17}, {4, 9, 13, 11, 9, 9},
+        {3, 2, 5, 5, 5, 2},      {3, 6, 5, 6, 4, 4}, {3, 2, 5, 5, 6, 3},      {3, 6, 5, 6, 5, 5},     {3, 3, 4, 2, 1, 6}, {3, 7, 2, 2, 2, 2}, {3, 5, 5, 5, 5, 7},
+        {3, 5, 5, 5, 2, 2},      {5, 17, 17, 21, 21, 10}, {3, 5, 5, 2, 5, 5}, {3, 5, 5, 2, 2, 2},     {3, 7, 1, 2, 4, 7}};
+    static const uint8_t bang[6] = {1, 1, 1, 1, 0, 1}, dash[6] = {3, 0, 0, 7, 0, 0}, colon[6] = {1, 0, 1, 0, 1, 0}, space[6] = {3, 0, 0, 0, 0, 0};
     if (ch >= '0' && ch <= '9') return digit[ch - '0'];
     if (ch >= 'A' && ch <= 'Z') return letter[ch - 'A'];
     if (ch >= 'a' && ch <= 'z') return letter[ch - 'a'];
-    return ch == '!' ? bang : ch == '-' ? dash : ch == ':' ? colon : NULL;
+    return ch == '!' ? bang : ch == '-' ? dash : ch == ':' ? colon : space;
 }
-static void sign(const arcade_canvas_t* c, int ch, int x, int y, int size, int colour) {
+static int sign(const arcade_canvas_t* c, int ch, int x, int y, int size, int colour) {  // returns how wide
     const uint8_t* g = glyph(ch);
-    for (int k = 0; g != NULL && k < 15; k++)
-        if (g[k / 3] >> (2 - k % 3) & 1) box(c, x + k % 3 * size, y + k / 3 * size, size, size, colour);
+    for (int row = 0; row < 5; row++)
+        for (int k = 0; k < g[0]; k++)
+            if (g[1 + row] >> (g[0] - 1 - k) & 1) box(c, x + k * size, y + row * size, size, size, colour);
+    return g[0] * size;
 }
 static int text_w(const char* s, int size) {
-    return s[0] ? (int)strlen(s) * 4 * size - size : 0;
+    int w = 0;
+    for (; *s; s++) w += (glyph(*s)[0] + 1) * size;
+    return w > 0 ? w - size : 0;
 }
 static void text(const arcade_canvas_t* c, const char* s, int x, int y, int size, int colour) {  // x < 0: in the middle
     if (x < 0) x = (c->w - text_w(s, size) + 1) / 2;
-    for (; *s; s++, x += 4 * size) sign(c, *s, x, y, size, colour);
+    for (; *s; s++) x += sign(c, *s, x, y, size, colour) + size;
 }
 // `digits` at least; x: the right end. The same as src/set.c's number()
 static void number(const arcade_canvas_t* c, int n, int digits, int x, int y, int size, int colour) {
     for (int i = 0; i < digits || n > 0; i++, n /= 10)
         for (int k = 0; k < 15; k++)
-            if (glyph('0' + n % 10)[k / 3] >> (2 - k % 3) & 1) box(c, x - size * (3 + i * 4 - k % 3), y + k / 3 * size, size, size, colour);
+            if (glyph('0' + n % 10)[1 + k / 3] >> (2 - k % 3) & 1) box(c, x - size * (3 + i * 4 - k % 3), y + k / 3 * size, size, size, colour);
 }
 
 // The night, the far houses, the road. way: how far it has come; sky: how far the stars have
@@ -108,7 +115,7 @@ static struct {
     int  score;
 } best[BEST];
 static int  nbest;
-static char file[160];
+static char file[100];  // in internal RAM on the badge: as small as the path needs
 
 static int read_scores(const char* path) {
     FILE* f = fopen(path, "r");
@@ -213,8 +220,7 @@ void arcade_show_scores(int on) {
 void arcade_attract(const arcade_canvas_t* c, int n) {
     enum { ROUND = 204, GAME = 144 };  // 12 s of the game, 5 of the best
     if (show_scores && nbest > 0 && n % ROUND >= GAME) {
-        backdrop(c, 0, n / 4);
-        box(c, 0, 0, c->w, FLOOR, ARC_NAVY);
+        box(c, 0, 0, c->w, c->h, ARC_NAVY);
         table(c, -1, 0);
         return;
     }
@@ -239,7 +245,7 @@ typedef struct {
     int caps;         // bits: the one over it, the two after it
     int passed, broken;  // broken: the step it broke, + 1
 } crate_t;
-static struct {
+typedef struct {
     int      mode, steps, run;  // steps: in this mode; run: since the start of the run
     int      way, speed;        // FX
     int      x, y, vy, ground;  // the bottle, FX; ground: it stands on something
@@ -255,7 +261,8 @@ static struct {
     char     name[4];
     int      cursor, mark;
     uint32_t us, all_us;  // what is left of a step; since the start
-} G;
+} G_t;
+static G_t G;
 
 static uint32_t roll(void) {  // xorshift
     uint32_t x = G.rng;
@@ -555,27 +562,26 @@ void arcade_draw(uint16_t* fb) {
         case NAME: {
             backdrop(c, 0, n / 16);
             box(c, 0, 0, FIELD_W, FLOOR, ARC_NAVY);
-            text(c, "NEW BEST!", -1, 3, 2, n >> 3 & 1 ? ARC_YELLOW : ARC_ORANGE);
+            text(c, G.mark == 0 ? "NEW BEST!" : "TOP FIVE!", -1, 3, 2, n >> 3 & 1 ? ARC_YELLOW : ARC_ORANGE);
             int digits = 1;
             for (int v = G.score; v >= 10; v /= 10) digits++;
             number(c, G.score, 1, (FIELD_W + 4 * digits - 1) / 2 + 1, 15, 1, ARC_WHITE);
-            for (int i = 0; i < 3; i++) {
-                const int x = FIELD_W / 2 - 14 + 10 * i;
-                sign(c, G.name[i], x, 22, 2, i == G.cursor ? ARC_CYAN : ARC_WHITE);
-                if (i == G.cursor && n >> 4 & 1) box(c, x, 33, 6, 1, ARC_CYAN);
+            for (int i = 0; i < 3; i++) {  // a place 10 wide for each: M and W fill it
+                const int x = FIELD_W / 2 - 17 + 12 * i;
+                sign(c, G.name[i], x + 5 - glyph(G.name[i])[0], 22, 2, i == G.cursor ? ARC_CYAN : ARC_WHITE);
+                if (i == G.cursor && n >> 4 & 1) box(c, x, 33, 10, 1, ARC_CYAN);
             }
             break;
         }
         case TABLE:
-            backdrop(c, 0, n / 16);
-            box(c, 0, 0, FIELD_W, FLOOR, ARC_NAVY);
+            box(c, 0, 0, FIELD_W, 40, ARC_NAVY);
             table(c, G.mark, n >> 3 & 1);
             break;
     }
 }
 
 int arcade_hint(void) {
-    return G.mode == READY ? 1 : G.mode == NAME ? 2 : G.mode == TABLE ? 3 : 0;
+    return G.mode == READY ? 1 : G.mode == NAME ? 2 : G.mode == TABLE && G.steps % (10 * HZ) < 3 * HZ ? 3 : 0;  // the list's last line is under it
 }
 
 // ---------------------------------------------------------------- the LEDs
