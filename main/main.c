@@ -830,7 +830,9 @@ void app_main(void) {
                     ESP_LOGI(TAG, "%s", story_flying() ? "Takes off" : "Lands");
                 } else fly_key(code);
             }
-            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
+            if (event.type == INPUT_EVENT_TYPE_KEYBOARD && story_flying() && (event.args_keyboard.ascii | 32) == 'b') {
+                story_key((uint32_t)(esp_timer_get_time() / 1000), 'b');  // the churn: on the flight's clock
+            } else if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
                 story_key(now_ms, event.args_keyboard.ascii)) {
                 if (encore_us == 0) {
                     encore_us = esp_timer_get_time(), encore_ms = now_ms;

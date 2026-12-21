@@ -343,11 +343,13 @@ int main(int argc, char** argv) {
 
     if (shot != NULL) {
         press(keys, at);
-        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space, c, l and r turn, u and n look
+        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space, c, l and r turn, u and n look, b the churn
             uint32_t ms = 1000;
             story_fly(1, ms);
-            for (const char* f = flight; *f; f++, story_render(fb, ms))
+            for (const char* f = flight; *f; f++, story_render(fb, ms)) {
+                if (*f == 'b') story_key(ms, 'b');
                 for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'c'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
+            }
             at = ms / 1000.0f;
         }
         picture(at);
@@ -385,6 +387,7 @@ int main(int argc, char** argv) {
         }
     }
     if (do_bench) {
+        press(keys, to);  // --keys: all of them first, so that the encore is timed (from 155 s on)
         bench(from, to, 1 / bench_fps);
         return 0;
     }
@@ -422,6 +425,8 @@ int main(int argc, char** argv) {
                 SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
             } else if (e.type == SDL_MOUSEMOTION && story_flying()) {
                 story_fly_look(e.motion.xrel * 0.0022f, e.motion.yrel * -0.0022f);
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_b && !e.key.repeat && story_flying()) {
+                story_key(SDL_GetTicks(), 'b');  // the churn, also in the flight
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge && !story_flying()) {
                 if (!encore && story_key((uint32_t)(now_s * 1000), e.key.keysym.sym)) encore = now_s - SDL_GetTicks() / 1000.0f;
                 else if (encore) story_key((uint32_t)(now_s * 1000), e.key.keysym.sym);
