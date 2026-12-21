@@ -94,15 +94,16 @@ static struct {
 } N;
 
 // New Year's Eve the Dutch way: oliebollen on the bar, bubbly at midnight, and
-// carbide. The churn's shot is the one thing here that is not the film's: B in
-// the encore or in the flight fires it, on that one's clock
-#define CARB_RELOAD 3.0f  // seconds before it can fire again
+// carbide. The film fires the churn once, on the last drop's downbeat; C in
+// the encore or in the flight fires it again, on that one's clock
+#define CARB_RELOAD 3.0f     // seconds before it can fire again
+#define T_CARB_FILM T_DROP2  // the film's shot (film_sounds sends SFX_CARBIDE then)
 static struct {
     int      mode;  // 0 not fired, 1 in the encore, 2 in the flight
     uint32_t at;    // ms, on the clock of story_render
 } carb;
 static float carb_age = -1;  // seconds since the shot, in this picture; -1: none
-static int   carb_here;      // the encore or the flight: the churn is there
+static int   carb_here;      // the encore or the flight: the churn is there (the film has it from T_COUNT - 3)
 static void  carbide(uint32_t t_ms);
 
 static float door_at(float t) {  // how far the green door is open
@@ -966,21 +967,24 @@ static const shot_t shots[] = {
     {B(58), who_out, KEYS(K(0, 5.0f, 1.5f, -2.4f, 3.75f, 1.65f, 0.4f, 1.0f), K(1, 5.2f, 1.5f, -2.8f, 3.75f, 1.65f, 0.2f, 1.0f)), L_STREET_COUNT, 0},
     {B(59), who_out, KEYS(K(0, 8.2f, 1.5f, -4.3f, 3.2f, 2.4f, -1.6f, 1.05f), K(1, 8.4f, 1.5f, -4.7f, 3.0f, 2.4f, -1.8f, 1.05f)), L_STREET_COUNT, 0},
     {B(60), who_crowd_count, KEYS(K(0, 0.7f, 1.4f, -1.0f, 2.1f, 2.3f, -4.6f, 0.85f), K(1, 1.1f, 1.4f, -1.2f, 2.2f, 2.3f, -4.6f, 0.85f)), L_STREET_COUNT, 0},
-    {B(61), who_crowd_count, KEYS(K(0, 1.0f, 1.3f, -1.2f, 0.7f, 2.2f, -4.6f, 0.95f), K(1, 1.0f, 1.3f, -1.9f, 0.8f, 2.2f, -4.6f, 0.95f)), L_STREET_COUNT, 0},
+    // "two, one": close to the one with the bubbly, low, the roof and the sky over his shoulder. One line on to
+    // a beat after midnight (the same speed in both rows): the cork and the foam, and the first burst over the roof
+    {B(61), who_crowd_count, KEYS(K(0, 6.7f, 0.78f, -5.0f, 3.2f, 3.05f, -3.0f, 0.85f), K(1, 6.305f, 0.748f, -4.605f, 3.2f, 3.105f, -3.0f, 0.85f)), L_STREET_COUNT, SMALL},
     // ---- midnight
-    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 2.4f, 1.3f, -10.4f, 2.4f, 5.4f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, SMALL},
+    {T_MIDNIGHT - 0.02f, who_midnight, KEYS(K(0, 6.305f, 0.748f, -4.605f, 3.2f, 3.105f, -3.0f, 0.85f), K(1, 6.2f, 0.74f, -4.5f, 3.2f, 3.12f, -3.0f, 0.85f)), L_FIRE, SMALL},
+    {T_MIDNIGHT + BEAT, who_midnight, KEYS(K(0, 2.4f, 1.287f, -10.27f, 2.4f, 5.426f, 0, 0.90f), K(1, 2.4f, 1.2f, -9.4f, 2.4f, 5.6f, 0, 0.90f)), L_FIRE, SMALL},  // from behind, all of the sky
     {B(64), who_midnight, KEYS(K(0, 0.1f, 1.35f, -1.0f, 0.7f, 2.1f, -4.6f, 0.85f), K(1, 0.6f, 1.35f, -1.2f, 0.8f, 2.2f, -4.6f, 0.85f)), L_FIRE, SMALL},
     {B(65), who_midnight, KEYS(K(0, 0.4f, 0.7f, -7.2f, 2.2f, 4.2f, 0, 0.85f), K(1, 1.7f, 0.8f, -7.4f, 2.6f, 5.0f, 0, 0.85f)), L_FIRE, SMALL},
     {B(67.5f), who_board, KEYS(K(0, 2.6f, 1.25f, -5.7f, 2.3f, 1.25f, -1.9f, 1.15f), K(1, 2.3f, 1.15f, -4.9f, 2.3f, 1.2f, -1.9f, 1.15f)), L_FIRE, SMALL},
     {B(69.5f), who_midnight, KEYS(K(0, 4.6f, 1.3f, -9.6f, 3.2f, 5.2f, 0, 0.88f), K(1, 4.0f, 1.2f, -9.9f, 2.8f, 6.0f, 0, 0.85f)), L_FIRE, SMALL},
     // ---- the largest
-    {T_DROP2, who_street_dance_south, KEYS(K(0, 4.2f, 0.7f, -9.2f, 2.1f, 5.2f, -1.0f, 0.78f), K(1, 2.6f, 0.6f, -9.0f, 1.9f, 5.2f, -1.0f, 0.78f)), L_FIRE, SMALL},
+    {T_CARB_FILM, who_street_dance_south, KEYS(K(0, -3.4f, 0.65f, -7.4f, 0.2f, 2.8f, -0.8f, 0.78f), K(1, -2.8f, 0.6f, -7.6f, 0.8f, 2.9f, -0.8f, 0.78f)), L_FIRE, SMALL},  // the churn fires at the left, the largest go up over the roof
     {B(72.5f), who_street_dance, KEYS(K(0, 5.3f, 1.2f, -1.5f, 3.6f, 2.0f, -4.6f, 0.85f), K(1, 4.6f, 1.2f, -1.3f, 3.4f, 2.1f, -4.6f, 0.85f)), L_FIRE, SMALL},
     {B(73.5f) - BEAT, who_street_dance_south, KEYS(K(0, -0.4f, 0.6f, -7.9f, 1.9f, 4.6f, -1.0f, 0.8f), K(1, 1.0f, 0.6f, -8.2f, 2.3f, 4.8f, -1.0f, 0.8f)), L_FIRE, SMALL},
     {B(75) - BEAT, who_street_dance, KEYS(K(0, -1.0f, 1.3f, -10.2f, -1.0f, 6.4f, 0, 0.82f), K(1, -1.0f, 1.3f, -9.7f, -1.0f, 6.6f, 0, 0.82f)), L_FIRE, SMALL},
     {B(76), who_street_dance, KEYS(K(0, 3.4f, 1.2f, -10.2f, 3.4f, 6.4f, 0, 0.82f), K(1, 4.0f, 1.2f, -10.0f, 4.0f, 6.4f, 0, 0.82f)), L_FIRE, SMALL},
-    {B(77.25f), who_street_dance_south, KEYS(K(0, 2.7f, 1.4f, -7.0f, 1.9f, 1.6f, -3.6f, 0.95f), K(1, 2.3f, 1.3f, -7.2f, 1.8f, 1.7f, -3.6f, 0.95f)), L_FIRE, SMALL},
-    {B(78), who_street_dance, KEYS(K(0, 2.0f, 1.0f, -9.6f, 2.0f, 6.2f, 0, 0.74f), K(1, 2.0f, 2.2f, -10.4f, 2.0f, 6.0f, 0, 0.74f)), L_FIRE, SMALL},
+    // the crane: up out of the crowd, past the white band of the roof, at the top on the three of bar 78; then it hangs over the street
+    {B(77.25f), who_street_dance, KEYS(K(0, 2.6f, 1.2f, -6.4f, 2.2f, 2.6f, 0, 0.80f), K(0.22f, 2.5f, 3.0f, -8.0f, 2.2f, 3.6f, 3.0f, 0.76f), K(0.43f, 2.2f, 6.5f, -11.5f, 2.2f, 5.0f, 6.0f, 0.72f), K(1, 2.1f, 6.8f, -12.0f, 2.2f, 5.1f, 6.0f, 0.72f)), L_FIRE, SMALL},
     // ---- the first days of the year
     {B(79), who_after, KEYS(K(0, 2.6f, 1.5f, -8.2f, 2.4f, 4.2f, 0, 0.95f), K(1, 2.8f, 1.6f, -8.9f, 2.4f, 4.2f, 0, 0.95f)), L_AFTER, 0},
     {B(80.5f), who_new_year, KEYS(K(0, -3.95f, 1.45f, 2.85f, -2.9f, 0.6f, 0.9f, 1.15f), K(1, -3.85f, 1.45f, 2.8f, -2.9f, 0.6f, 0.9f, 1.15f)), L_SLEEP, 0},
@@ -1385,11 +1389,13 @@ static void foam(void) {
         part(c[0], c[1], c[2], n ? 0.025f : 0.035f, rgbf(1, 0.92f, 0.75f), (n ? 0.35f : 0.6f) * (1 - smooth(0.5f, 0.9f, u)));
     }
 }
-// The churn fires: a flash as large as a car, then a shock of white smoke
-// that rolls out of the mouth and hangs over the street
+// The churn fires: a flash as large as a car, then a shock of smoke that rolls
+// out of the mouth and hangs over the street: white in the flash, then a dull
+// grey, thin, that lights nothing. The film's is shorter and has fewer puffs
 static void carbide_sparks(void) {
-    const float a = carb_age;
-    if (a < 0 || a > 9 || !N.outside) return;
+    const float a = carb_age, hang = carb_here ? 9.0f : 4.0f;
+    const int   puffs = carb_here ? 14 : 8;
+    if (a < 0 || a > hang || !N.outside) return;
     float m[3];
     churn_mouth(m);
     const float dx = sinf(CHURN_YAW), dz = cosf(CHURN_YAW);
@@ -1399,17 +1405,22 @@ static void carbide_sparks(void) {
         part(m[0] + dx * 0.2f, m[1], m[2] + dz * 0.2f, 0.55f, 0xFFFF, minf(1, 1.3f * k));
         part(m[0] + dx * 1.8f, m[1] + 0.25f, m[2] + dz * 1.8f, 1.0f + 2 * a, rgbf(1, 0.55f, 0.2f), 0.8f * k);
     }
-    const float w = expf(-a * 4);  // lit by the flash at first
+    for (int j = 0; j < 3 && a < 1.3f; j++) {  // the ball draws a thin line of smoke behind it: one sees where it went
+        float       high;
+        const float b = maxf(0, a - 0.05f - j * 0.07f), way = CHURN_MOUTH + lid_way(b, &high);
+        part(CHURN_X + dx * way, high, CHURN_Z + dz * way, 0.10f + 0.12f * b + 0.04f * j, rgbf(0.84f, 0.75f, 0.87f), 0.45f * (1 - a / 1.3f) * smooth(0, 0.06f, a));
+    }
+    const float w = expf(-a * 7);  // lit by the flash at first; from 0.3 s on hardly
     const uint16_t smoke = rgbf(0.84f + 0.16f * w, 0.75f + 0.11f * w, 0.87f - 0.32f * w);  // less green than grey: thin, 6 bits of green outlast 5 of red and blue
-    for (int i = 0; i < 14; i++) {
-        const uint32_t n = (uint32_t)i;
+    for (int i = 0; i < puffs; i++) {
+        const uint32_t n = (uint32_t)(carb_here ? i : i * 7 / 4);  // the film's: a spread of the same puffs
         const float    f = frand(n, 71), g = frand(n, 72), h = frand(n, 73);
         const float    out = (1.0f + 3.4f * f) * (1 - expf(-a * (3.0f + 2.5f * g)));
         const float    side = (g - 0.5f) * 1.8f * (1 - expf(-a * 1.2f)) + 0.15f * sinf(a * 0.8f + i);
         const float    roll = 0.22f * sinf(a * 1.1f + i * 2.3f) * (1 - expf(-a * 2));  // it rolls round itself
         const float    rise = 0.10f + (0.25f + 0.75f * h) * (1 - expf(-a * 0.55f)) + roll;  // it stays low, over the street
         const float    size = 0.30f + (0.75f + 0.8f * h) * (1 - expf(-a * 1.6f)) + 0.08f * a;
-        const float    k = smooth(0, 0.05f, a) * (0.13f + 0.06f * g + 0.25f * w) * (1 - smooth(3.0f, 9.0f, a));  // thin: they pile up
+        const float    k = smooth(0, 0.05f, a) * ((carb_here ? 0.09f : 0.17f) + 0.05f * g + 0.36f * w) * (1 - smooth(hang / 3, hang, a));  // the film's fewer: a little more each
         part(m[0] + dx * out - dz * side + 0.10f * a, m[1] + rise, m[2] + dz * out + dx * side + roll * 0.4f, size, smoke, k);
     }
 }
@@ -1806,6 +1817,7 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     N.t_ms_encore = t_ms;
     carb_here = fly.on || play.on;
     carb_age  = carb.mode != 0 && carb.mode == (fly.on ? 2 : play.on ? 1 : 0) && t_ms >= carb.at ? (t_ms - carb.at) / 1000.0f : -1;
+    if (!fly.on && !play.on && !waiting && t >= T_CARB_FILM && t < T_CARB_FILM + 9) carb_age = t - T_CARB_FILM;  // the film's own: a function of the time
     if (t < T_DROP) newcomer_place(t);
     float         pos[3], at[3], focal;
     const shot_t* shot = camera(t, pos, at, &focal);
@@ -2044,7 +2056,7 @@ static void make_words(void) {
     make(W_PRESENTS, &font_small_hi, "NURDspace presents", 6);
     make(W_2026, &font_big_hi, "2026", 8);
     make(W_STARTS, &font_small_hi, "The new year starts at NURDspace", 6);
-    make(W_2027, &font_huge_hi, "2027", 12);
+    make(W_2027, &font_big_hi, "2027", 8);  // low, over the roof: the first burst over it is seen
     make(W_DOTS, &font_big_hi, "...", 8);
     make(W_TOK, &font_big_hi, "TOK", 8);
     make_shade();
@@ -2156,7 +2168,7 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
         static const int16_t at[10] = {-1, -1, 560, 560, 60, 60, -1, -1, -1, -1};  // beside the door and the house
         if (n < 10) show(f, W_COUNT10 + n, at[n], 28, 1 - smooth(0.86f, 1.0f, u - n), hot[n]);
     }
-    show(f, W_2027, -1, 28, smooth(T_MIDNIGHT - 0.02f, T_MIDNIGHT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // the blow after "one"; then the sky is free
+    show(f, W_2027, -1, 296, smooth(T_MIDNIGHT + BEAT - 0.02f, T_MIDNIGHT + BEAT + 0.03f, t) * (1 - smooth(B(62.65f), B(62.8f), t)), yellow);  // with the cut to the sky: in the close-up it would hide the bottle
     if (t < T_CARD) return;
     // the card: what and where at once, the rest after the last line is sung
     const float later = smooth(T_CARD + 1.1f, T_CARD + 1.7f, t) * end;
