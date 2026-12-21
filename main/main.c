@@ -26,6 +26,10 @@
 #include "bsp/led.h"
 #include "bsp/power.h"
 #include "bsp/rtc.h"
+#include "esp_netif_sntp.h"
+#include "wifi_connection.h"
+#include "wifi_remote.h"
+#include <sys/time.h>
 #include "bsp/storage.h"
 #include "badge_hid_host.h"
 #include "demo.h"
@@ -450,6 +454,73 @@ static void show_volume(uint16_t* pic, int percent) {
         for (int x = 0; x < full; x++) pic[y * w + x0 + 6 + x] = x < full * percent / 100 ? 0xFE67 : 0x39E9;
 }
 
+// The music, from `from_ms` on: decoded and thrown away up to there
+static void music_task(void* arg);
+static void start_music(uint32_t from_ms) {
+    static bool open;
+    if (open) return;
+    open = true;
+    if (!music_open(in_data_dir("music.wav"), TPK_AUDIO_SAMPLE_RATE)) {
+        ESP_LOGW(TAG, "No music: %s", music_error());
+        return;
+    }
+    static int16_t skip[2 * 1024];
+    do {
+        while (music_pump()) {
+        }
+        if (music_ms() < from_ms) music_fill(skip, 1024);
+    } while (music_ms() < from_ms);
+    if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(music_fill) == ESP_OK) {
+        audio_on = true;
+        tpk_audio_set_volume(launcher_volume());
+    }
+    ESP_LOGI(TAG, "Music: %lu ms from %lu ms, %s", (unsigned long)music_length_ms(), (unsigned long)from_ms, audio_on ? "playing" : "no audio");
+}
+
+// ---- New Year's Eve
+static double wall_s(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec + tv.tv_usec / 1e6;
+}
+// The coming 1 January, 00:00 in the launcher's time zone; Wageningen's when it has none
+static double next_midnight(double now) {
+    nvs_handle_t h;
+    char         tz[64] = "CET-1CEST,M3.5.0,M10.5.0/3";
+    size_t       n      = sizeof(tz);
+    if (nvs_open("system", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, "tz", tz, &n) != ESP_OK) strcpy(tz, "CET-1CEST,M3.5.0,M10.5.0/3");
+        nvs_close(h);
+    }
+    setenv("TZ", tz, 1), tzset();
+    const time_t t = (time_t)now;
+    struct tm    lt;
+    localtime_r(&t, &lt);
+    struct tm m = {.tm_year = lt.tm_year + (lt.tm_mon == 11 ? 1 : 0), .tm_mday = 1, .tm_isdst = -1};
+    return (double)mktime(&m);
+}
+// The clock to the millisecond, from the internet: the badge's own clock keeps
+// whole seconds only. The radio goes off again after
+static void exact_time(void) {
+    tpk_crashlog_pause(true);
+    bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_APPLICATION);
+    if (wifi_remote_initialize() == ESP_OK && wifi_connection_init_stack() == ESP_OK && wifi_connect_try_all() == ESP_OK) {
+        esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+        if (esp_netif_sntp_init(&config) == ESP_OK && esp_netif_sntp_sync_wait(pdMS_TO_TICKS(10000)) == ESP_OK) {
+            bsp_rtc_set_time((uint32_t)time(NULL));
+            ESP_LOGI(TAG, "The time from the internet: %.3f", wall_s());
+        } else {
+            ESP_LOGW(TAG, "No time from the internet: the badge's own clock");
+        }
+        esp_netif_sntp_deinit();
+        wifi_connection_disconnect();
+    } else {
+        ESP_LOGW(TAG, "No Wi-Fi: the badge's own clock");
+    }
+    bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_OFF);
+    tpk_crashlog_pause(false);
+}
+
 // The music's reader: keeps the ring of file blocks full, from the card
 static void music_task(void* arg) {
     (void)arg;
@@ -632,17 +703,30 @@ void app_main(void) {
     } else {
         ESP_LOGW(TAG, "No render task on core 1: one core draws");
     }
-    if (music_open(in_data_dir("music.wav"), TPK_AUDIO_SAMPLE_RATE)) {
-        while (music_pump()) {
+    // New Year's Eve: from half an hour before midnight on, the film's countdown
+    // ends at the real midnight. Then the music waits for the film
+    double midnight = 0;
+    int    new_year = 0;
+    {
+        const double now = wall_s();
+        midnight         = next_midnight(now);
+        uint32_t left, t;
+#ifndef NURDNEW_RELEASE
+        FILE* f = fopen(in_data_dir("nye.txt"), "r");  // a test: midnight is this many seconds away
+        if (f != NULL) {
+            int in = 0;
+            if (fscanf(f, "%d", &in) == 1) midnight = now + in;
+            fclose(f);
+            remove(in_data_dir("nye.txt"));
         }
-        if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(music_fill) == ESP_OK) {
-            audio_on = true;
-            tpk_audio_set_volume(launcher_volume());  // an unattended run turns it down below
+#endif
+        new_year = story_new_year(now, midnight, 1800, &left, &t);
+        if (new_year) {
+            exact_time();
+            ESP_LOGI(TAG, "New Year's Eve: midnight in %.1f s", midnight - wall_s());
         }
-        ESP_LOGI(TAG, "Music: %lu ms, %s", (unsigned long)music_length_ms(), audio_on ? "playing" : "no audio");
-    } else {
-        ESP_LOGW(TAG, "No music: %s", music_error());
     }
+    if (!new_year) start_music(0);
     ESP_LOGI(TAG, "Story: %lu ms", (unsigned long)story_length_ms());
 
     // Autorun: "show" for `run_s` seconds, or "probe"
@@ -744,10 +828,19 @@ void app_main(void) {
             if (land) story_fly(0, 0);
             else if (t0 - steered_us > 300000000) phase_end(&phase), leave();  // five minutes and nobody steers
         }
-        const uint32_t t_ms = now_ms = story_flying() ? (uint32_t)(t0 / 1000) : encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
+        uint32_t  ny_left = 0, ny_ms = 0;
+        const int ny = new_year && !story_flying() && !encore_us ? story_new_year(wall_s(), midnight, 1e9, &ny_left, &ny_ms) : 0;
+        if (ny == 1) {
+            story_wait(ny_left), ny_ms = (uint32_t)(t0 / 1000);
+        } else if (ny) {
+            story_wait(0);
+            start_music(ny_ms);  // once
+            if (ny == 3) story_party(ny_ms);
+        }
+        const uint32_t t_ms = now_ms = ny ? ny_ms : story_flying() ? (uint32_t)(t0 / 1000) : encore_us ? encore_ms + (uint32_t)((t0 - encore_us) / 1000) : show_ms(start_us);
         // the story ends in black by itself; leave before the music would start over
         const uint32_t music = audio_on ? music_length_ms() : 0, total = music > 0 && music < story_length_ms() ? music : story_length_ms();
-        if (story_flying()) {
+        if (story_flying() || ny) {
         } else if (encore_us ? t_ms - key_ms > 60000 : t_ms + 40 >= total) {  // the encore: a minute without a key
             ESP_LOGI(TAG, "The story ended after %lu ms", (unsigned long)t_ms);
             phase_end(&phase);

@@ -4,6 +4,8 @@
 // Desktop build of the story (src/story.c): the same C code as on the badge.
 //
 //   story [--from T] [--mute]          a window with the music
+//   story --party                      full screen, the film and the party, again and again
+//   story --nye SECONDS                the same, as if midnight is that far away
 //   story --shot T out.ppm             the whole panel, 800x480, words and all
 //   story --sheet FROM TO STEP DIR     a picture every STEP seconds: DIR/t0012.50.ppm
 //   story --video FPS [--from T] [--to T]   raw RGB 800x480 to stdout, for ffmpeg
@@ -19,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "demo.h"
@@ -203,11 +206,97 @@ static void bench(float from, float to, float step) {
             printf("  %-16s %7.3f %7.3f ms\n", meter_name[i], meter_us(meter_of(0, i)->cycles) / 3000.0 / n, meter_us(meter_of(1, i)->cycles) / 3000.0 / n);
 }
 
+// --party: full screen, for the screen behind the bar. The film, then the
+// party with rockets by themselves and from the keys, and again. On New Year's
+// Eve the film's countdown ends at the real midnight, by this computer's clock
+// (--nye SECONDS: as if midnight is that far away, to try it)
+static int    mute;
+static double wall(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec + tv.tv_usec / 1e6;
+}
+static double next_midnight(double now) {  // the coming 1 January, 00:00 here
+    time_t     t  = (time_t)now;
+    struct tm* lt = localtime(&t);
+    struct tm  m  = {.tm_year = lt->tm_year + (lt->tm_mon == 11 ? 1 : 0), .tm_mday = 1, .tm_isdst = -1};
+    return (double)mktime(&m);
+}
+static void start_music(float from) {
+    static int open, device;
+    if (mute) return;
+    if (device) SDL_PauseAudio(1);
+    if (!open && !music_open("data/story/music.wav", 44100)) return;
+    open = 1;
+    static int16_t skip[2048];
+    while (music_ms() > (uint32_t)(from * 1000) + 200 || music_ms() + 200 < (uint32_t)(from * 1000)) {
+        if (music_ms() > (uint32_t)(from * 1000) + 200) music_open("data/story/music.wav", 44100);
+        while (music_pump()) {
+        }
+        music_fill(skip, 1024);
+    }
+    if (!device) {
+        pthread_t     reader;
+        SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024, .callback = audio_cb};
+        pthread_create(&reader, NULL, music_reader, NULL);
+        if (SDL_OpenAudio(&want, NULL) != 0) return;
+        device = 1;
+    }
+    SDL_PauseAudio(0);
+}
+static int party_loop(double nye_in) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) return 1;
+    SDL_Window*   win = SDL_CreateWindow("NURD AND NEW 2026", 0, 0, OV_W, OV_H, nye_in > 0 ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC);
+    SDL_Texture*  tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, OV_W, OV_H);
+    SDL_RenderSetLogicalSize(ren, OV_W, OV_H);
+    SDL_ShowCursor(SDL_DISABLE);
+    const double midnight = nye_in > 0 ? wall() + nye_in : next_midnight(wall());
+    double       film = wall(), party = 0;  // when the film started; when its party did
+    int          was = -1;
+    start_music(0);
+    for (;;) {
+        SDL_Event e;
+        const double now = wall();
+        uint32_t     left = 0, t_ms = 0;
+        const int    nye = story_new_year(now, midnight, 900, &left, &t_ms);
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) return SDL_Quit(), 0;
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && party > 0) story_key((uint32_t)((now - party) * 1000) + 1, e.key.keysym.sym);
+        }
+        if (nye == 1) {  // waiting for the film that ends at midnight
+            story_wait(left), story_party_stop(), party = 0;
+            t_ms = (uint32_t)(now * 1000) % 600000;
+        } else if (nye == 2 || nye == 3) {
+            story_wait(0);
+            if (was != nye && nye == 2) start_music(t_ms / 1000.0f);
+            if (nye == 3 && party == 0) party = now, story_party(1);
+            if (nye == 3) t_ms = (uint32_t)((now - party) * 1000) + 1;
+        } else {  // the film, then four minutes of party, then the film again
+            const double in = now - film;
+            if (in * 1000 < story_length_ms()) t_ms = (uint32_t)(in * 1000);
+            else {
+                if (party == 0) party = now, story_party(1);
+                t_ms = (uint32_t)((now - party) * 1000) + 1;
+                if (now - party > 240) film = now, party = 0, story_party_stop(), start_music(0);
+            }
+        }
+        was = nye;
+        picture(t_ms / 1000.0f);
+        SDL_UpdateTexture(tex, NULL, panel, OV_W * 2);
+        SDL_RenderClear(ren);
+        SDL_RenderCopy(ren, tex, NULL, NULL);
+        SDL_RenderPresent(ren);
+    }
+}
+
 int main(int argc, char** argv) {
     const char *keys = NULL, *flight = NULL;
+    int         party = 0;
+    double      nye_in = 0;
     const char *shot = NULL, *dir = NULL;
     float       at = 0, from = 0, to = 0, step = 1, fps = 0, bench_fps = 5;
-    int         do_bench = 0, mute = 0, sizes = 0;
+    int         do_bench = 0, sizes = 0;
     for (int i = 1; i < argc; i++) {
         const int more = argc - i - 1;
         if (strcmp(argv[i], "--shot") == 0 && more >= 2) at = (float)atof(argv[i + 1]), shot = argv[i + 2], i += 2;
@@ -222,6 +311,9 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--mute") == 0) mute = 1;
         else if (strcmp(argv[i], "--bare") == 0) bare = 1;
         else if (strcmp(argv[i], "--badge") == 0) badge = 1;
+        else if (strcmp(argv[i], "--wait") == 0 && more) story_wait((uint32_t)atoi(argv[++i]));  // with --shot: the clock to midnight
+        else if (strcmp(argv[i], "--party") == 0) party = 1, badge = 1;
+        else if (strcmp(argv[i], "--nye") == 0 && more) nye_in = atof(argv[++i]), party = 1, badge = 1;
         else if (strcmp(argv[i], "--fly") == 0 && more) flight = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--keys") == 0 && more) keys = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--small") == 0) story_set_size(STORY_SMALL);
@@ -297,6 +389,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (party) return party_loop(nye_in);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) return 1;
     SDL_Window*   win = SDL_CreateWindow("NURD AND NEW 2026", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, OV_W, OV_H, 0);
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC);

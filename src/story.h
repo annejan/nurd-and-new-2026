@@ -50,5 +50,19 @@ void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float tur
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
+// New Year's Eve: before the film starts, so that its countdown ends at the
+// real midnight. While seconds_left > 0, story_render() shows the street at
+// night and story_overlay() a clock that counts down to 2027 (t_ms: this wait's
+// own clock). 0: done. Midnight is at T_MIDNIGHT of the film.
+void  story_wait(uint32_t seconds_left);
+float story_midnight_s(void);
+// After the film, the encore with a rocket now and then by itself
+void story_party(uint32_t t_ms);
+void story_party_stop(void);  // and back to the film
+// Where New Year's Eve stands at `now` (seconds since 1970, with fractions),
+// for a midnight at `midnight`: 1 wait (*left: whole seconds to midnight), 2
+// the film (*t_ms), 3 the party after it (*t_ms), 0 not near midnight: more
+// than `before` seconds before it, or an hour after
+int story_new_year(double now, double midnight, double before, uint32_t* left, uint32_t* t_ms);
 // The words, at OV_W x OV_H (src/overlay.h)
 void story_overlay(struct ov_frame_s* f, uint32_t t_ms);

@@ -77,6 +77,7 @@ static float facing(float x, float z, float tx, float tz) {
 static struct {
     float t, b;     // seconds, beats
     float ft;       // the fireworks' own clock: t, but for the encore
+    uint32_t t_ms_encore;
     float kick;     // 1 on the beat, then falls
     float fade;     // the whole picture
     float eye[3];
@@ -944,10 +945,13 @@ static int     nburst;
 // The encore: after the card, as long as somebody presses keys
 #define OWN_MAX 24
 static struct {
-    int      on, n;
+    int      on, n, by_itself, rockets;
     uint32_t start, last;  // ms
     burst_t  own[OWN_MAX];
 } play;
+static uint32_t waiting;  // seconds to midnight, while the film waits for it
+// A rocket of one's own, `now` seconds on the encore's or the flight's clock
+static void rocket(float now, int key);
 static struct {
     int      on, rockets;
     uint32_t start, last;        // ms
@@ -1237,7 +1241,11 @@ static int all_sparks(void) {
         }
     }
     // the fireworks last: there can be more of them than the stage shows
-    if (N.outside) snow(play.on || fly.on ? 170 + N.ft : t);
+    if (play.on && play.by_itself) {  // the party after midnight: a rocket every few beats, more on the beat
+        const float now = (N.t_ms_encore - play.start) / 1000.0f;
+        while (now > play.rockets * 1.1f) rocket(now, "qpwoeirutyalskdj z mnbvc"[(play.rockets * 5) % 24]), play.rockets++;
+    }
+    if (N.outside) snow(play.on || fly.on || waiting ? 170 + N.ft : t);
     stars_from = np;
     if (N.outside && t > T_MIDNIGHT - 1.4f) fireworks(N.ft);
     return np;
@@ -1340,8 +1348,10 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
     burst = play.on ? play.own : film_burst, nburst = play.on ? play.n : film_bursts;
     if (fly.on) burst = play.own, nburst = play.n;
     if (fly.on) ft = (t_ms - fly.start) / 1000.0f, t = B(66) + fmodf(ft, 8 * BAR);
+    else if (waiting) ft = t_ms / 1000.0f, t = T_TITLE + 0.3f + fmodf(ft, B(2.5f) - T_TITLE - 0.6f);  // the street at night, the title shot
     else if (play.on) ft = (t_ms - play.start) / 1000.0f, t = B(66) + fmodf(ft, 8 * BAR);  // eight bars of the crowd, again and again
     state(t, ft);
+    N.t_ms_encore = t_ms;
     if (t < T_DROP) newcomer_place(t);
     float         pos[3], at[3], focal;
     const shot_t* shot = camera(t, pos, at, &focal);
@@ -1470,7 +1480,7 @@ typedef struct {
 } word_t;
 enum {
     W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
-    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
+    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
 };
 static word_t      word[W_ALL];
 static ov_image_t *logo, *title, *shade;
@@ -1534,7 +1544,8 @@ void        story_set_now(int64_t unix_s, int hints) {
     hints_on = hints;
     if (days > 1 && days < 60) snprintf(days_left, sizeof(days_left), "%d days to go!", days);
     else if (days == 1) snprintf(days_left, sizeof(days_left), "Tomorrow!");
-    else if (days <= 0 && days > -7) snprintf(days_left, sizeof(days_left), "It is on now!");
+    else if (days <= 0 && days > -4) snprintf(days_left, sizeof(days_left), "It is on now!");
+    else if (days <= -4 && days > -7) snprintf(days_left, sizeof(days_left), "Happy 2027!");
 }
 static void make_words(void) {
     static int done;
@@ -1547,6 +1558,11 @@ static void make_words(void) {
     make(W_DOTS, &font_big_hi, "...", 8);
     make(W_TOK, &font_big_hi, "TOK", 8);
     make_shade();
+    make(W_TILL, &font_small_hi, "until 2027: the countdown starts by itself", 6), make(W_COLON, &font_big_hi, ":", 8);
+    for (int i = 0; i < 10; i++) {
+        const char d[2] = {(char)('0' + i), 0};
+        make(W_DIGIT0 + i, &font_big_hi, d, 8);
+    }
     if (days_left[0]) make(W_DAYS, &font_big, days_left, 0);
     if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space, C - mouse, gamepad. F: land", 6);
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
@@ -1574,6 +1590,21 @@ static float shown(float t, float from, float to, float soft) {  // in, stay, ou
 void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     const float    t     = t_ms / 1000.0f;
     const uint32_t cream = 0xFFF4DC, yellow = 0xFFCF3F;
+    if (waiting) {  // the clock to midnight: minutes and seconds, a picture for each sign
+        char s[8];
+        snprintf(s, sizeof(s), "%02u:%02u", (unsigned)(waiting / 60 % 100), (unsigned)(waiting % 60));
+        int w = 0;
+        for (const char* c = s; *c; c++) w += word[*c == ':' ? W_COLON : W_DIGIT0 + *c - '0'].img->w + 4;
+        int x = (OV_W - w) / 2;
+        for (const char* c = s; *c; c++) {
+            const int id = *c == ':' ? W_COLON : W_DIGIT0 + *c - '0';
+            show(f, id, x, 168, 1, waiting <= 10 ? 0xFF5A4A : 0xFFCF3F);
+            x += word[id].img->w + 4;
+        }
+        if (title != NULL) overlay_add(f, title, (OV_W - title->w) / 2, 10, title->w, title->h, 255, false);
+        show(f, W_TILL, -1, 330, 1, 0xFFF4DC);
+        return;
+    }
     if (fly.on) {
         show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
         return;
@@ -1666,8 +1697,6 @@ int story_load(int what, uint8_t* b, size_t size) {
 int story_playing(void) {
     return play.on;
 }
-// A rocket of one's own, `now` seconds on the encore's or the flight's clock
-static void rocket(float now, int key);
 // Where one can fly: boxes that overlap, well inside the walls: the near plane's corners are 0.4 m from the eye. x, y, z from and to
 #define AIR  0.43f
 #define SIDE 0.30f  // in a doorway, which one goes through looking ahead
@@ -1787,4 +1816,28 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
         } else if (t >= B(41) && t < B(47)) led(o, 0.02f, 0.02f, 0.08f + 0.05f * sinf(t * 1.6f));  // they sleep
         else led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);  // the bar's rainbow, on the beat
     }
+}
+
+void story_wait(uint32_t seconds_left) {
+    waiting = seconds_left;
+}
+float story_midnight_s(void) {
+    return T_MIDNIGHT;
+}
+void story_party(uint32_t t_ms) {
+    if (!play.on) story_key(t_ms, ' ');
+    play.by_itself = 1;
+}
+void story_party_stop(void) {
+    play.on = play.n = play.by_itself = play.rockets = 0;
+}
+int story_new_year(double now, double midnight, double before, uint32_t* left, uint32_t* t_ms) {
+    const double start = midnight - T_MIDNIGHT;  // the film starts here, so that its countdown ends there
+    if (now < midnight - before || now > midnight + 3600) return 0;
+    if (now < start) {
+        *left = (uint32_t)(midnight - now + 0.999);
+        return 1;
+    }
+    *t_ms = (uint32_t)((now - start) * 1000);
+    return now - start < T_END ? 2 : 3;
 }

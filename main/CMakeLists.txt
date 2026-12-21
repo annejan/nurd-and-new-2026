@@ -25,6 +25,9 @@ idf_component_register(
 		esp_driver_ppa
 		tpk_sdlog
 		tpk_crashlog
+		esp_wifi
+		esp_netif
+		tanmatsu-wifi
 	INCLUDE_DIRS
 		"."
 		"../src"
