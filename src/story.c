@@ -1405,7 +1405,7 @@ static void carbide_sparks(void) {
         const float    roll = 0.22f * sinf(a * 1.1f + i * 2.3f) * (1 - expf(-a * 2));  // it rolls round itself
         const float    rise = 0.10f + (0.25f + 0.75f * h) * (1 - expf(-a * 0.55f)) + roll;  // it stays low, over the street
         const float    size = 0.30f + (0.75f + 0.8f * h) * (1 - expf(-a * 1.6f)) + 0.08f * a;
-        const float    k = smooth(0, 0.05f, a) * (0.05f + 0.04f * g + 0.25f * w) * (1 - smooth(3.0f, 9.0f, a));  // thin: they pile up
+        const float    k = smooth(0, 0.05f, a) * (0.13f + 0.06f * g + 0.25f * w) * (1 - smooth(3.0f, 9.0f, a));  // thin: they pile up
         part(m[0] + dx * out - dz * side + 0.10f * a, m[1] + rise, m[2] + dz * out + dx * side + roll * 0.4f, size, smoke, k);
     }
 }
