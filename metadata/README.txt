@@ -4,6 +4,10 @@ Unzip this in the root of the SD card. That makes
 apps/com.annejan.nurdandnew2026/ with the app, the story's data and the song.
 Then start "NURD AND NEW 2026" from the launcher. Esc leaves.
 After the last song line, press keys: every key is a rocket.
+C: carbide. F: fly through the space (keys, USB mouse or gamepad); at the
+arcade machine, E plays it.
+On New Year's Eve, start it between 23:30 and midnight: it gets the time over
+Wi-Fi and counts down to the real midnight.
 
 For the desktop build, put set.bin, crew.bin, logo.ov, title.ov and
 music.wav in data/story/.
