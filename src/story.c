@@ -1145,7 +1145,7 @@ static void fireworks_init(void) {
         add_burst(B(64 + i * 0.375f), mx + (i & 1 ? 1 : -1) * (2 + 8 * frand(s, 21)), 16.0f + 6 * frand(s, 22), mz + 4 * frand(s, 23), 9.0f + 4 * frand(s, 24), kinds[i % 10], c, (c + 2) % C_COLOURS, 0.65f + 0.2f * (i % 2 == 0));
     }
     // the largest: three at once on each bar line, over all of the sky, others
-    // on the beats between. Two bars have a picture instead
+    // on the beats between. Three bars have a picture instead
     for (int bar = 0; bar < 8; bar++) {
         const float t = B(71 + bar);
         static const uint8_t big[8] = {F_CHRYS, F_PEONY, F_CHRYS, F_WILLOW, F_INVADER, F_PAC, F_2027, F_WILLOW}, col[8] = {C_GOLD, C_PINK, C_CYAN, C_GOLD, C_GREEN, C_GOLD, C_GOLD, C_GOLD};
