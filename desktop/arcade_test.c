@@ -7,7 +7,7 @@
 // they got, and fails on a stuck game, a crate that cannot be jumped, or a
 // game that is too fast too soon. Also: the pictures, the best five's file.
 //
-//   cc -std=gnu11 -O1 -g -fsanitize=address,undefined -Isrc desktop/arcade_test.c src/sfx_stub.c -o /tmp/arcade_test
+//   cc -std=gnu11 -O1 -g -fsanitize=address,undefined -Isrc desktop/arcade_test.c -o /tmp/arcade_test
 //   /tmp/arcade_test [GAMES] [DIR]
 //   /tmp/arcade_test --script SECONDS [LETTERS]   a script for desktop/story --arcade
 //       that plays well for SECONDS, then lets the crates come, then types LETTERS
@@ -111,6 +111,7 @@ static result_t play_one(bot_t* b, int limit_s, const char* name) {
         if (fails > 20) exit(1);
     }
     r.score = G.score;
+    CHECK(G.score < 2027 || G.year, "%s: %d points without the 2027 banner", name, G.score);
     return r;
 }
 
