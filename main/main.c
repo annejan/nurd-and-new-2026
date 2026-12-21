@@ -52,6 +52,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "nvs_flash.h"
 #include "tpk_audio.h"
 #include "tpk_crashlog.h"
@@ -110,7 +111,7 @@ static void leds_task(void* arg) {
     bsp_led_clear();
     bsp_led_set_mode(true);  // the launcher's again
     leds_ms = 0;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);  // its stack is in PSRAM
 }
 
 static void leave(void) {
@@ -424,6 +425,8 @@ static bool fly_step(uint32_t ms, bool* land) {
         usb = true;
         QueueHandle_t queue = NULL;
         bsp_input_get_queue(&queue);
+        ESP_LOGI(TAG, "Before USB: internal %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        tpk_sdlog_flush();  // a crash in the USB start leaves this line on the card
         if (bsp_power_set_usb_host_boost_enabled(true) != ESP_OK || badge_hid_init(queue) != ESP_OK) ESP_LOGW(TAG, "No USB mouse or gamepad");
         ESP_LOGI(TAG, "Flying: internal %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     }
@@ -513,7 +516,8 @@ static void          fill_or_silence(int16_t* samples, int frames) {
 }
 static void begin_sound(void) {
     if (sfx_init(TPK_AUDIO_SAMPLE_RATE) != 0) ESP_LOGW(TAG, "No sound effects: no memory");
-    if (xTaskCreatePinnedToCore(music_task, "music", 4096, NULL, 4, NULL, 0) == pdPASS && tpk_audio_start(fill_or_silence) == ESP_OK) {
+    if (// stacks of the slow tasks in PSRAM: internal RAM is for the USB host, which the first flight starts
+    xTaskCreatePinnedToCoreWithCaps(music_task, "music", 4096, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM) == pdPASS && tpk_audio_start(fill_or_silence) == ESP_OK) {
         audio_on = true;
         tpk_audio_set_volume(launcher_volume());
     } else {
@@ -533,7 +537,9 @@ static void   start_music(uint32_t from_ms) {
     }
     const uint32_t length = music_length_ms(), loops = length ? from_ms / length : 0;  // a late start: the song loops, so less than once round
     const uint32_t open_ms = (uint32_t)((esp_timer_get_time() - opened_us) / 1000);
-    static int16_t skip[2 * 1024];
+    static int16_t* skip;  // in PSRAM: internal RAM is for the USB host
+    if (!skip) skip = heap_caps_malloc(2 * 1024 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!skip) return;
     for (;;) {  // the reader task waits for music_ready: this is the only reader now
         // New Year's Eve: where the film is by the wall clock now, after the open and the skip so far, the same on every badge
         if (film_start_s > 0) from_ms = (uint32_t)((wall_s() - film_start_s) * 1000);
@@ -827,6 +833,7 @@ void app_main(void) {
 
     // Autorun: "show" for `run_s` seconds, or "probe"
     unsigned run_s = 0;
+    bool     auto_fly = false;  // autorun "fly": take off at once and steer by itself
 #ifndef NURDNEW_RELEASE
     char what[32];
     if (autorun_read(what, sizeof(what), &run_s)) {
@@ -835,6 +842,8 @@ void app_main(void) {
             probe(pictures[0]);
             ESP_LOGI(TAG, "AUTORUN done");
             leave();
+        } else if (strcmp(what, "fly") == 0) {
+            auto_fly = true;
         } else if (strcmp(what, "show") != 0) {
             ESP_LOGW(TAG, "AUTORUN: unknown '%s'", what);
             run_s = 0;
@@ -849,7 +858,7 @@ void app_main(void) {
     tpk_sdlog_flush();
 
     leds_on = true, leds_ms = 1;
-    if (xTaskCreatePinnedToCore(leds_task, "leds", 3072, NULL, 2, NULL, 0) != pdPASS) leds_on = false, leds_ms = 0;
+    if (xTaskCreatePinnedToCoreWithCaps(leds_task, "leds", 3072, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) leds_on = false, leds_ms = 0;
 
     phase_t       phase;
     const int64_t start_us = esp_timer_get_time();
@@ -928,6 +937,12 @@ void app_main(void) {
             }
         }
         tpk_crashlog_progress();
+        if (auto_fly && now_ms > 0) {  // the test of the take-off: ahead and to the right, as a hand on the keys would
+            auto_fly = false;
+            story_fly(1, (uint32_t)(esp_timer_get_time() / 1000));
+            go = GO_W | GO_RIGHT, encore_us = 0, steered_us = esp_timer_get_time();
+            ESP_LOGI(TAG, "Takes off (autorun)");
+        }
 
         if (run_s && esp_timer_get_time() - phase.start_us >= (int64_t)run_s * 1000000) {
             phase_end(&phase);

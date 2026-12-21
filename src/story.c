@@ -27,6 +27,14 @@
 #include "sfx_mix.h"
 #include "stage.h"
 #include "story_song.h"  // when the song does what: T_..., and its words
+// SLOW_RAM: an array that the badge keeps in PSRAM, so internal RAM stays free for the USB host
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#include "esp_attr.h"
+#define SLOW_RAM EXT_RAM_BSS_ATTR
+#else
+#define SLOW_RAM
+#endif
 
 #define PI 3.14159265f
 #define B(n) (SONG_T0 + (n) * BAR)  // when bar n begins
@@ -1080,7 +1088,7 @@ typedef struct {
     float   light;  // on the street
 } burst_t;
 #define MAX_BURST 96
-static burst_t film_burst[MAX_BURST];
+SLOW_RAM static burst_t film_burst[MAX_BURST];
 static int     film_bursts;
 static burst_t *burst = film_burst;  // the film's, or the encore's
 static int     nburst;
@@ -1106,7 +1114,7 @@ static struct {
     int      near_arcade;        // within 4 m of the machine, before it: the LEDs play its lights
 } fly;
 #define STARS 90
-static float star[STARS][4];  // a direction, and how fast
+SLOW_RAM static float star[STARS][4];  // a direction, and how fast
 static float life_of(int kind) {
     static const float l[F_KINDS] = {2.0f, 2.6f, 4.4f, 2.0f, 2.8f, 2.3f, 1.9f, 2.3f, 3.4f};
     return l[kind];
@@ -1468,7 +1476,7 @@ static int all_sparks(void) {
 // ---- What the windows mirror: the people, and lights. The panes are in one
 // plane, so that a mirrored light is one behind the house.
 #define GLINTS 160  // src/stage.c shows no more
-static render_particle_t glint[GLINTS];
+SLOW_RAM static render_particle_t glint[GLINTS];
 static int               nglint;
 static void              glint_at(float x, float y, float z, float size, uint16_t colour, float k) {
     if (nglint >= GLINTS || k <= 0.01f) return;
@@ -1501,7 +1509,7 @@ static int all_glints(void) {
 
 static float glass_x, glass_side;  // the screens' plane now
 static const stage_actor_t* passer;  // who walks by behind the curtain
-static float    pane_v[(int)(sizeof(p_panes) / sizeof(p_panes[0])) * 4][5];
+SLOW_RAM static float pane_v[(int)(sizeof(p_panes) / sizeof(p_panes[0])) * 4][5];
 static uint16_t pane_q[sizeof(p_panes) / sizeof(p_panes[0]) * 4];
 static int      windows(stage_glass_t* g, const stage_tex_t* tex, float strength) {
     const int n = (int)(sizeof(p_panes) / sizeof(p_panes[0]));
@@ -1595,7 +1603,7 @@ static int screens(stage_glass_t* g, const stage_tex_t* tex, float strength) {
 
 // The bloom of the brightest burst: a soft round picture, added
 #define BLOOM 48
-static uint16_t bloom_px[BLOOM * BLOOM];
+SLOW_RAM static uint16_t bloom_px[BLOOM * BLOOM];
 static float    bloom_c[3];
 static void bloom(void) {
     for (int y = 0; y < BLOOM; y++)
@@ -1993,7 +2001,7 @@ enum {
     W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_HINT_C, W_HINT_ARCADE, W_HINT_PAD, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
     W_PLAY = W_COUNT10 + 10, W_PLAY_HOW, W_PLAY_NAME, W_PLAY_AGAIN, W_ALL
 };
-static word_t      word[W_ALL];
+SLOW_RAM static word_t word[W_ALL];
 static ov_image_t *logo, *title, *shade;
 
 static const struct {

@@ -4,11 +4,20 @@
 
 #include <string.h>
 
+// SLOW_RAM: an array that the badge keeps in PSRAM, so internal RAM stays free for the USB host
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#include "esp_attr.h"
+#define SLOW_RAM EXT_RAM_BSS_ATTR
+#else
+#define SLOW_RAM
+#endif
+
 int         meter_deep;
 const char* meter_name[M_COUNT] = {"-", "scene", "flame", "lights", "crew", "grass", "sort", "bones", "shadows", "actor vertices", "actor triangles",
                                    "set vertices", "set triangles", "tufts", "bins", "clear", "shade", "draw props", "draw ground", "draw cutouts",
                                    "draw tufts", "draw water", "draw sky", "draw actors", "after", "sparks", "copy", "mirror"};
-static meter_t book[2][M_COUNT];
+SLOW_RAM static meter_t book[2][M_COUNT];
 static meter_t last[2];
 
 const meter_t* meter_of(int core, int what) {
