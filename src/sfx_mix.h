@@ -17,8 +17,14 @@
 // is given: the same requests, the same sound
 #define SFX_CHUNK 128
 
-// Sounds of the story's own, after the shared ones
-enum { SFX_KNOCK = SFX_COUNT, SFX_ALL };
+// Sounds of the story's own, after the shared ones. SFX_KNOCK's size: 1 a
+// knuckle on the glass, under 0.5 a dry plastic tick (the dead doorbell),
+// over 1 larger and lower (the door's latch). SFX_WAKA: Pac-Man eats, two
+// notes a 0.45 s (his mouth). SFX_MARCH: the invaders' four falling notes,
+// one each 0.214 s (half a beat). SFX_SNAP: a bang with a sharper crack and a
+// shorter tail (the ring). SFX_FALL: a whoosh that falls (the willow), size 1
+// about 2.6 s
+enum { SFX_KNOCK = SFX_COUNT, SFX_WAKA, SFX_MARCH, SFX_SNAP, SFX_FALL, SFX_ALL };
 
 // Readies the mixer for `rate` frames a second: voices and queue in PSRAM on
 // the badge (9.4 KB). Before it, sfx_play() does nothing. 0, or -1
