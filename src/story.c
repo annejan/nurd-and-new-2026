@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "arcade.h"
 #include "crew.h"
 #include "meter.h"
 #include "moves.h"
@@ -904,8 +905,8 @@ void story_size(const uint16_t* fb, int* w, int* h) {
     for (int i = 0; i < 4; i++)
         if (sizes[i].fb == fb && sizes[i].w > 0) *w = sizes[i].w, *h = sizes[i].h;
 }
-static void choose_size(const uint16_t* fb, int crowded, int* w, int* h) {
-    const int small = size_rule == STORY_SMALL || (size_rule == STORY_AS_PLANNED && crowded);
+static void choose_size(const uint16_t* fb, int crowded, int* w, int* h) {  // crowded < 0: large, whatever the rule
+    const int small = crowded >= 0 && (size_rule == STORY_SMALL || (size_rule == STORY_AS_PLANNED && crowded));
     int       i     = 0;
     while (i < 4 && sizes[i].fb != fb) i++;
     if (i == 4) i = nsizes++ & 3;
@@ -962,6 +963,7 @@ static struct {
     float    v[5];               // how fast it goes: it glides
     float    mix;                // 0 to 1: from the light of the room before to this one's
     int      light, before;
+    int      at_arcade;          // one can play: story_at_arcade()
 } fly;
 #define STARS 90
 static float star[STARS][4];  // a direction, and how fast
@@ -1528,6 +1530,13 @@ static void state(float t, float ft) {
 void story_render(uint16_t* fb, uint32_t t_ms) {
     const uint64_t t0 = clock_us != NULL ? clock_us() : 0;
     meter_lap(M_NONE);
+    if (arcade_active()) {  // the arcade machine's game, the whole picture
+        int w, h;
+        choose_size(fb, -1, &w, &h);
+        setup_us = 0;
+        arcade_draw(fb);
+        return;
+    }
     float t = t_ms / 1000.0f, ft = t;
     burst = play.on ? play.own : film_burst, nburst = play.on ? play.n : film_bursts;
     if (fly.on) burst = play.own, nburst = play.n;
@@ -1568,6 +1577,14 @@ void story_render(uint16_t* fb, uint32_t t_ms) {
         const float l = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-6f;
         N.look[0] = dx / l, N.look[1] = dy / l, N.look[2] = dz / l, N.half_view = atanf(1.0f / focal) + 0.15f;
     }
+    fly.at_arcade = 0;
+    if (fly.on) {  // near the arcade machine's screen, and looking at it: one can play
+        static const float at[2] = {P_ARCADE};
+        const float        x0 = P_ROOM_X0 + 0.02f, k = (at[0] - x0) * 2 / 0.70f, mid[3] = {x0 + 0.36f * k + 0.006f, 1.30f, at[1]};
+        const float        sx = mid[0] - pos[0], sy = mid[1] - pos[1], sz = mid[2] - pos[2], d = sqrtf(sx * sx + sy * sy + sz * sz) + 1e-3f;
+        fly.at_arcade = d < 1.3f && pos[0] > mid[0] + 0.2f && (sx * N.look[0] + sy * N.look[1] + sz * N.look[2]) / d > 0.82f;
+    }
+    arcade_show_scores(fly.on);  // the machine shows the best five now and then; not in the film
     N.flash = fire_light(ft);
     int     lit = shot->light;
     light_t L;
@@ -1669,7 +1686,8 @@ typedef struct {
 } word_t;
 enum {
     W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
-    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END, W_ALL = W_COUNT10 + 10
+    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
+    W_PLAY = W_COUNT10 + 10, W_PLAY_HOW, W_PLAY_NAME, W_PLAY_AGAIN, W_ALL
 };
 static word_t      word[W_ALL];
 static ov_image_t *logo, *title, *shade;
@@ -1753,6 +1771,10 @@ static void make_words(void) {
         make(W_DIGIT0 + i, &font_big_hi, d, 8);
     }
     if (days_left[0]) make(W_DAYS, &font_big, days_left, 0);
+    make(W_PLAY, &font_big_hi, "E: play", 8);  // the arcade machine
+    make(W_PLAY_HOW, &font_small_hi, "Left, right: run. Up, space: jump. Esc: back", 6);
+    make(W_PLAY_NAME, &font_small_hi, "Type three letters - or up, down and A", 6);
+    make(W_PLAY_AGAIN, &font_small_hi, "Space or A: again. Esc: back", 6);
     if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space, C - mouse, gamepad. F: land", 6);
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
     for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
@@ -1794,8 +1816,14 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
         show(f, W_TILL, -1, 330, 1, 0xFFF4DC);
         return;
     }
+    if (arcade_active()) {
+        const int hint = arcade_hint();
+        if (hint) show(f, W_PLAY_HOW + hint - 1, -1, 436, minf(1, arcade_ms() / 300.0f), cream);
+        return;
+    }
     if (fly.on) {
-        show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
+        if (fly.at_arcade) show(f, W_PLAY, -1, 34, 1, yellow);  // over the machine, not on its screen
+        else show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
         return;
     }
     if (play.on) {
@@ -1912,7 +1940,11 @@ static int in_air(const float p[3]) {
 int story_flying(void) {
     return fly.on;
 }
+int story_at_arcade(void) {
+    return fly.on && fly.at_arcade && !arcade_active();
+}
 void story_fly(int on, uint32_t t_ms) {
+    if (!on) arcade_stop();
     if (on == fly.on) return;
     memset(&fly, 0, sizeof(fly));
     play.on = play.n = 0;
@@ -1938,6 +1970,7 @@ void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float tur
         fly.pos[i] += go[i];
         if (!in_air(fly.pos)) fly.pos[i] = was;
     }
+    if (now - fly.rockets * 0.85f > 2) fly.rockets = (int)(now / 0.85f);  // back from the arcade: not all that were missed at once
     while (now > fly.rockets * 0.85f) rocket(now, "qpwoeirutyalskdj z"[(fly.rockets * 7) % 18]), fly.rockets++;
 }
 
@@ -1979,6 +2012,10 @@ static void led_hue(uint8_t to[3], float h, float k) {
 }
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     const float t = t_ms / 1000.0f, dark = N.fade;
+    if (arcade_active()) {
+        arcade_leds(rgb);
+        return;
+    }
     for (int i = 0; i < 6; i++) {
         uint8_t* o = rgb[i];
         if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own

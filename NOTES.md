@@ -224,6 +224,23 @@ in a copy.
   the film the party goes on by itself. `story_new_year()` does the sums, for
   the badge and the PC alike. A test: a file `nye.txt` with the seconds to a
   midnight of its own, beside the story's files.
+- The arcade machine plays (branch `v3-arcade`): `src/arcade.c`. In the
+  flight, within 1.3 m of its screen and looking at it, "E: play" shows
+  (`story_at_arcade()`); E, gamepad A or a click starts the game, full screen
+  (`story_render` draws `arcade_draw` then, `story_leds` takes `arcade_leds`).
+  Esc, F, gamepad Start or B: back to the flight at the machine. A bottle runs,
+  jumps crates one or two high (from 60 game pixels a second also two low ones
+  close together), catches caps; three lives; faster to 110 game pixels a
+  second. Whole numbers, 60 steps a second: the same inputs, the same game.
+  The best five with three letters in `arcade.txt` (the app's folder; on the
+  PC `data/arcade.txt`), written to `arcade.txt.tmp` first. The machine's own
+  screen (`set.c`'s `draw_game`) is `arcade_attract()`: the same drawing, the
+  same texels as before in the film (checked byte for byte); in the flight it
+  shows the best five 5 s of every 17. Sounds: `sfx_play` (`src/sfx.h`),
+  sounded by `src/sfx.c`.
+  `desktop/story --fly ... --arcade "LETTERS"` plays a script (a letter each
+  0.1 s, `play_script`); `desktop/arcade_test.c` has the bots and writes such
+  scripts (`--script SECONDS`). The game costs 0.01 ms a picture on the PC.
 - `desktop/story --party`: full screen for the screen behind the bar, the film
   and four minutes of party, again and again; on New Year's Eve by this PC's
   clock. `--nye SECONDS` tries it.
@@ -287,6 +304,7 @@ in a copy.
 | The look | `tools/fonts/`, `tools/font2c.py`, `tools/img2ov.py`, `src/font_*.h`, `src/text.c`, `src/text.h`; `data/story/logo.ov`, `title.ov`; `tools/look.py`, `data/look/`; `metadata/icon*.png`; `data/preview/look-*` |
 | The story | `src/story.c`, `story.h`; `desktop/story.c`; `data/preview/story-*` |
 | The sound effects | `src/sfx.c`, `src/sfx_mix.h`; `src/sfx.h` (shared, never changed) |
+| The arcade | `src/arcade.c`, `arcade.h`; `desktop/arcade_test.c` |
 | The badge (later) | `main/`, `Makefile`, `metadata/`, `sdkconfigs/` |
 
 `tools/space/places.py`, `src/places.h`, `src/stage.c`, `src/stage.h`,
@@ -479,3 +497,11 @@ One bullet each: what, the source, "Badge: yes/no", "Belongs: <file>".
   block), and `fmaxf`, `fminf` and `lrintf` without -ffast-math are calls into
   libm. Source: `src/sfx.c`, callgrind. Badge: not yet measured (`BENCH sfx`).
   Belongs: audio.md.
+- FAT on the badge does not rename onto a name that exists (FatFs
+  `f_rename` gives FR_EXIST), so "write a temp file, rename it over the old
+  one" is not atomic there: rename, and if that fails remove and rename, and
+  on reading take the `.tmp` when the real file is missing. Source:
+  `save_scores`, `src/arcade.c`. Badge: not yet tried. Belongs: storage.md.
+- A 3 x 5 pixel font: M, N and W need 4 or 5 dots of width, else "GAME OVER"
+  reads "GAHE OUER" and "NEW" "NEH". Look at the picture, not the bitmap.
+  Source: `glyph`, `src/arcade.c`. Badge: no. Belongs: display.md.

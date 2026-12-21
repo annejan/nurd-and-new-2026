@@ -14,6 +14,9 @@
 //   story --sfx-wav out.wav [--from T] [--to T]   the effects alone, 44100 Hz stereo, as the film steps at 50 a second
 //   story --mix-wav out.wav [--from T] [--to T]   music and effects, mixed as the badge does
 //         (both: --keys and --fly as for --shot, --party: its rockets after the film)
+//   story --fly LETTERS --arcade LETTERS --shot 1 out.ppm   the arcade machine's
+//       game, played by a script: a letter each 0.1 s (see play_script)
+//   story --scores PATH                the arcade's best five (data/arcade.txt)
 //
 // T, FROM, TO, STEP: seconds. --large, --small: all at one size. --bare: without
 // the words. STORY_LOOK=x,y,z,ax,ay,az[,focal]: a camera by hand.
@@ -28,6 +31,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "arcade.h"
 #include "demo.h"
 #include "meter.h"
 #include "music.h"
@@ -144,6 +148,26 @@ static void picture(float t) {
 static void press(const char* keys, float t) {
     static int done;
     for (; keys != NULL && keys[done] && 155 + done * 0.3f <= t; done++) story_key((uint32_t)((155 + done * 0.3f) * 1000), keys[done]);
+}
+
+// --arcade: the game from where the flight stopped (or at once), a letter each
+// 0.1 s: l, r left and right, j jump, h and k jump to the left and the right,
+// u, d up and down, A to Z and 0 to 9 typed, > enter, < back, x out; anything
+// else: nothing. Returns the time it ends at
+static uint32_t play_script(const char* keys, uint32_t ms) {
+    arcade_start();
+    for (const char* k = keys; *k; k++)
+        for (int i = 0; i < 4; i++) {
+            const int      c    = *k;
+            const unsigned held = (c == 'l' || c == 'h' ? ARC_LEFT : 0) | (c == 'r' || c == 'k' ? ARC_RIGHT : 0) | (c == 'j' || c == 'h' || c == 'k' ? ARC_JUMP : 0) |
+                                  (c == 'u' ? ARC_UP : 0) | (c == 'd' ? ARC_DOWN : 0);
+            const int typed = i ? 0 : (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : c == '>' ? 13 : c == '<' ? 8 : 0;
+            if (c == 'x') arcade_stop();
+            arcade_input(held, typed);
+            arcade_step(0.025f);
+            ms += 25;
+        }
+    return ms;
 }
 
 static void to_rgb(uint8_t* out) {
@@ -355,7 +379,7 @@ static int party_loop(double nye_in) {
 }
 
 int main(int argc, char** argv) {
-    const char *keys = NULL, *flight = NULL;
+    const char *keys = NULL, *flight = NULL, *game = NULL, *scores = "data/arcade.txt";
     int         party = 0;
     double      nye_in = 0;
     const char *shot = NULL, *dir = NULL, *wav = NULL;
@@ -383,6 +407,8 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--nye") == 0 && more) nye_in = atof(argv[++i]), party = 1, badge = 1;
         else if (strcmp(argv[i], "--fly") == 0 && more) flight = argv[++i], badge = 1;
         else if (strcmp(argv[i], "--keys") == 0 && more) keys = argv[++i], badge = 1;
+        else if (strcmp(argv[i], "--arcade") == 0 && more) game = argv[++i], badge = 1;
+        else if (strcmp(argv[i], "--scores") == 0 && more) scores = argv[++i];
         else if (strcmp(argv[i], "--small") == 0) story_set_size(STORY_SMALL);
         else if (strcmp(argv[i], "--large") == 0) story_set_size(STORY_LARGE);
         else {
@@ -402,6 +428,7 @@ int main(int argc, char** argv) {
             if (i == STORY_SET) return 1;
         }
     }
+    arcade_scores_file(scores);
     if (stage_init() != 0) return 1;
     stage_set_clock(clock_us);
     stage_set_worker(worker_start, worker_join);
@@ -417,6 +444,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'c'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
             at = ms / 1000.0f;
         }
+        if (game != NULL) at = play_script(game, flight != NULL ? (uint32_t)(at * 1000) : 1000) / 1000.0f;
         picture(at);
         printf("%u triangles, %u pixels drawn, %d words and pictures over it\n", (unsigned)stage_triangles(), (unsigned)stage_pixels(), ov.count);
         return write_ppm(shot);
@@ -480,12 +508,24 @@ int main(int argc, char** argv) {
     }
     const uint32_t start = SDL_GetTicks();
     float          now_s = from, encore = 0;
+    uint32_t       game_ms = 0;
     for (;;) {
         SDL_Event e;
+        int       typed = 0;
         while (SDL_PollEvent(&e))
-            if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
+            if (arcade_active() && e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_ESCAPE || (e.key.keysym.sym == SDLK_f && !arcade_typing()))) {
+                arcade_stop();  // back to the flight, at the machine
+            } else if (arcade_active() && e.type == SDL_KEYDOWN) {
+                const SDL_Keycode k = e.key.keysym.sym;
+                if ((k >= 'a' && k <= 'z') || (k >= '0' && k <= '9')) typed = (int)k;
+                else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) typed = 13;
+                else if (k == SDLK_BACKSPACE) typed = 8;
+            } else if (arcade_active() && e.type != SDL_QUIT) {
+            } else if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
                 SDL_Quit();
                 return 0;
+            } else if (story_at_arcade() && ((e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_e && !e.key.repeat) || e.type == SDL_MOUSEBUTTONDOWN)) {
+                arcade_start(), game_ms = SDL_GetTicks();
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_f && !e.key.repeat) {
                 story_fly(!story_flying(), SDL_GetTicks());
                 SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
@@ -497,7 +537,18 @@ int main(int argc, char** argv) {
             }
         const float t = now_s = encore ? encore + SDL_GetTicks() / 1000.0f : music ? music_ms() / 1000.0f : (SDL_GetTicks() - start) / 1000.0f + from;
         if (t >= to && !encore && !story_flying()) break;
-        if (story_flying()) {
+        if (arcade_active()) {
+            const Uint8*   k = SDL_GetKeyboardState(NULL);
+            const int      letters = !arcade_typing();  // W, A, S, D and space are buttons too, but for the three letters
+            const unsigned held = (k[SDL_SCANCODE_LEFT] || (letters && k[SDL_SCANCODE_A]) ? ARC_LEFT : 0) | (k[SDL_SCANCODE_RIGHT] || (letters && k[SDL_SCANCODE_D]) ? ARC_RIGHT : 0) |
+                                  (k[SDL_SCANCODE_UP] || (letters && k[SDL_SCANCODE_W]) ? ARC_UP : 0) | (k[SDL_SCANCODE_DOWN] || (letters && k[SDL_SCANCODE_S]) ? ARC_DOWN : 0) |
+                                  (letters && k[SDL_SCANCODE_SPACE] ? ARC_JUMP : 0);
+            const uint32_t now = SDL_GetTicks();
+            arcade_input(held, typed);
+            arcade_step((now - game_ms) / 1000.0f);
+            game_ms = now;
+            picture(now / 1000.0f);
+        } else if (story_flying()) {
             const Uint8* k = SDL_GetKeyboardState(NULL);
 #define AXIS(a, b) ((float)k[SDL_SCANCODE_##a] - (float)k[SDL_SCANCODE_##b])
             story_fly_move(SDL_GetTicks(), AXIS(W, S) + AXIS(UP, DOWN), AXIS(D, A), AXIS(SPACE, C), AXIS(RIGHT, LEFT), AXIS(E, Q));

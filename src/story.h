@@ -47,6 +47,10 @@ int  story_flying(void);
 // the right, up, turn right, look up
 void story_fly_look(float yaw, float pitch);  // at once, radians: a mouse
 void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float turn, float look);
+// Flying, near the arcade machine and looking at its screen: "E: play" shows,
+// and arcade_start() (src/arcade.h) plays its game. While it plays,
+// story_render() draws the game and story_leds() its lights
+int story_at_arcade(void);
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
