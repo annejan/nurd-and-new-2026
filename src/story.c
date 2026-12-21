@@ -2182,7 +2182,8 @@ int story_playing(void) {
 #define AIR  0.43f
 #define SIDE 0.30f  // in a doorway, which one goes through looking ahead
 static const float air[][6] = {
-    {-7.4f, 14.8f, 0.45f, 5.5f, -8.2f, -AIR},                                                                 // the street
+    {-7.4f, 14.8f, 0.45f, 3.0f, -5.0f, -AIR},                                                                 // the street: so high, and
+    {-7.4f, 14.8f, 0.45f, 2.2f, -8.2f, -4.8f},                                                                // lower near the hedge: no dark ground behind it
     {P_DOOR_X0 + SIDE, P_DOOR_X1 - SIDE, 0.4f, P_DOOR_H - 0.28f, -0.8f, P_HALL_Z0 + 0.9f},                         // the green door
     {P_HALL_X0 + 0.62f, P_HALL_X1 - AIR, 0.4f, P_CEILING - 0.3f, P_HALL_Z0 + 0.3f, P_HALL_Z1 - AIR},              // the hall, but for the open leaf
     {P_HALL_DOOR_X0 + SIDE, P_HALL_DOOR_X1 - SIDE, 0.4f, P_HALL_DOOR_H - 0.28f, P_HALL_Z1 - 0.8f, P_ROOM_Z0 + 0.8f},
