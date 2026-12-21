@@ -1931,7 +1931,7 @@ typedef struct {
 } word_t;
 enum {
     W_PRESENTS = WORDS, W_2026, W_STARTS, W_2027, W_D29, W_D30, W_D31, W_D1, W_D2, W_D3,
-    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
+    W_DOTS, W_TOK, W_DAYS, W_HINT, W_HINT2, W_HINT3, W_HINT_C, W_HINT_ARCADE, W_HINT_PAD, W_TILL, W_COLON, W_DIGIT0, W_DIGIT9 = W_DIGIT0 + 9, W_CARD, W_CARD_END = W_CARD + 8, W_COUNT10 = W_CARD_END,
     W_PLAY = W_COUNT10 + 10, W_PLAY_HOW, W_PLAY_NAME, W_PLAY_AGAIN, W_ALL
 };
 static word_t      word[W_ALL];
@@ -1996,7 +1996,8 @@ void        story_set_now(int64_t unix_s, int hints) {
     hints_on = hints;
     if (days > 1 && days < 60) snprintf(days_left, sizeof(days_left), "%d days to go!", days);
     else if (days == 1) snprintf(days_left, sizeof(days_left), "Tomorrow!");
-    else if (days <= 0 && days > -4) snprintf(days_left, sizeof(days_left), "It is on now!");
+    else if (days <= 0 && days > -3) snprintf(days_left, sizeof(days_left), "31st: start me at 23:30!");  // its countdown ends at midnight. As wide as the card has room for
+    else if (days == -3) snprintf(days_left, sizeof(days_left), "Tonight: start at 23:30!");
     else if (days <= -4 && days > -7) snprintf(days_left, sizeof(days_left), "Happy 2027!");
 }
 static void make_words(void) {
@@ -2020,7 +2021,13 @@ static void make_words(void) {
     make(W_PLAY_HOW, &font_small_hi, "Left, right: run. Up, space: jump. Esc: back", 6);
     make(W_PLAY_NAME, &font_small_hi, "Type three letters - or up, down and A", 6);
     make(W_PLAY_AGAIN, &font_small_hi, "Space or A: again. Esc: back", 6);
-    if (hints_on) make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT2, &font_small_hi, "Every key is a rocket. Esc: out", 6), make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, space up, Z down - mouse, gamepad. F: land", 6);
+    if (hints_on) {
+        make(W_HINT, &font_small_hi, "Press a key!", 0), make(W_HINT_C, &font_small_hi, "C: carbid!", 0);
+        make(W_HINT2, &font_small_hi, "Every key is a rocket - try I and P. C: carbid! Esc: out", 6);
+        make(W_HINT3, &font_small_hi, "Fly: WASD, arrows, E/Q look, space up, Z down. F: land", 6);
+        make(W_HINT_PAD, &font_small_hi, "Mouse and gamepad fly too. F: land", 6);
+        make(W_HINT_ARCADE, &font_small_hi, "Through the hall, then left: the arcade machine. E: play", 6);
+    }
     static const char* const days[6] = {"29", "30", "31", "1", "2", "3"};
     for (int i = 0; i < 6; i++) make(W_D29 + i, &font_huge_hi, days[i], 12);
     for (int i = 0; i < W_CARD_END - W_CARD; i++) make(W_CARD + i, card[i].font, card[i].s, i == 0 ? 6 : 0);
@@ -2068,7 +2075,12 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     }
     if (fly.on) {
         if (fly.at_arcade) show(f, W_PLAY, -1, 34, 1, yellow);  // over the machine, not on its screen
-        else show(f, W_HINT3, -1, 426, shown((t_ms - fly.start) / 1000.0f, 0.2f, 7, 0.4f), cream);
+        else {  // how to fly; then where the arcade machine is. One at a time: they share a place
+            const float a = (t_ms - fly.start) / 1000.0f;
+            if (a < 7.5f) show(f, W_HINT3, -1, 426, shown(a, 0.2f, 7, 0.4f), cream);
+            else if (a < 15.5f) show(f, W_HINT_ARCADE, -1, 426, shown(a, 8, 15, 0.4f), cream);
+            else show(f, W_HINT_PAD, -1, 426, shown(a, 16, 21, 0.4f), cream);
+        }
         return;
     }
     if (play.on) {
@@ -2126,7 +2138,8 @@ void story_overlay(struct ov_frame_s* f, uint32_t t_ms) {
     show(f, W_2026, 540, 8, k, yellow);  // with its halo just inside: the PPA leaves out what stands over the edge
     for (int i = 0; i < W_CARD_END - W_CARD; i++) show(f, W_CARD + i, 21, card[i].y, i < 4 ? k : later, card[i].rgb);
     show(f, W_DAYS, 345, 203, k, 0x35E0C8);
-    show(f, W_HINT, 452, 384, later * (0.6f + 0.4f * N.kick), cream);
+    const float two = fmodf(N.b, 8);  // two bars "Press a key!", two "C: carbid!"
+    show(f, (int)(N.b / 8) & 1 ? W_HINT_C : W_HINT, 452, 384, later * (0.6f + 0.4f * N.kick) * smooth(0, 0.15f, two) * (1 - smooth(7.7f, 8, two)), yellow);
     if (logo != NULL) overlay_add(f, logo, 706, 400, overlay_scaled(logo->w, 4 / 16.0f), overlay_scaled(logo->h, 4 / 16.0f), (int)(255 * k), false);
 }
 
