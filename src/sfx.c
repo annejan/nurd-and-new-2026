@@ -402,12 +402,15 @@ static void ring(voice_t* v, int32_t* out, int n) {
     modes_t     k  = v->u.b.ring;
     const float gl = v->gl, gr = v->gr, el = 0, er = 0;
     int32_t     cl = v->cl, cr = v->cr;
+    int         nm = 3;  // the modes still ringing: the highest goes first
+    while (nm > 0 && k.a[nm - 1] == 0) nm--;
     for (int i = 0; i < n; i++) {
         float d = 0;
-        for (int j = 0; j < 3; j++) k.ph[j] = wrap(k.ph[j] + k.inc[j]), d += sine(k.ph[j]) * k.a[j], k.a[j] *= k.d[j];
+        for (int j = 0; j < nm; j++) k.ph[j] = wrap(k.ph[j] + k.inc[j]), d += sine(k.ph[j]) * k.a[j], k.a[j] *= k.d[j];
         POINT(d, 0);
     }
-    if (k.a[0] < 0.002f) k.a[0] = k.a[1] = k.a[2] = 0;  // gone (-50 dB): never into the denormals
+    for (int j = 0; j < 3; j++)
+        if (k.a[j] < 0.002f) k.a[j] = 0;  // gone (-50 dB): never into the denormals
     v->u.b.ring = k, v->cl = cl, v->cr = cr;
 }
 
