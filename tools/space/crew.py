@@ -858,6 +858,29 @@ def churn(name, q):
     return b
 
 
+DRONE_ARM = .085  # the motors: so far to the side and to the front
+
+
+def drone(name, q):
+    """A small FPV drone, 0.26 m between its motors, its nose to +z. It is the
+    eye of who flies: only mirrors show it. Four propellers turn, each a bone:
+    front left, front right, back left, back right."""
+    b = Body(name, q, 1.5)
+    b.bone("root", None, (0, 0, 0))
+    a = DRONE_ARM
+    b.box("root", (-.024, -.012, -.055), (.024, .016, .055), "dark")
+    b.box("root", (-.017, .016, -.045), (.017, .036, .030), "yellow")  # the battery
+    b.box("root", (-.015, .000, .055), (.015, .028, .074), "white")
+    b.box("root", (-.008, .006, .074), (.008, .022, .080), "black")  # its lens
+    for i, (x, z) in enumerate(((-a, a), (a, a), (-a, -a), (a, -a))):
+        b.tube("root", [(x * .15, 0, z * .3, .008), (x, 0, z, .008)], "black", 5, 0, side=(0, 1, 0))
+        b.tube("root", [(x, -.010, z, .013), (x, .016, z, .013)], "metal", 6, 0)
+        n = "prop%d" % i
+        b.bone(n, "root", (x, .021, z))
+        b.box(n, (x - .062, .019, z - .008), (x + .062, .023, z + .008), "orange")
+    return b
+
+
 #  0 the one who arrives; the others by what tells them apart
 CREW = [
     ("new", dict(top="coat", kind="coat", legs="denim", shoes="brown", hair=("short", "hairbrown"), pack=True, scarf=True, slim=.97)),
@@ -871,7 +894,7 @@ CREW = [
 ]
 makers = [(n_, lambda q, n_=n_, i=i, k=k: person(n_, q, i, **k)) for i, (n_, k) in enumerate(CREW)]
 makers += [("door", lambda q: door("door", q)), ("bottle", lambda q: bottle("bottle", q)), ("cat", lambda q: cat("cat", q))]
-makers += [("bowl", lambda q: bowl("bowl", q)), ("bubbly", lambda q: bubbly("bubbly", q)), ("churn", lambda q: churn("churn", q))]
+makers += [("bowl", lambda q: bowl("bowl", q)), ("bubbly", lambda q: bubbly("bubbly", q)), ("churn", lambda q: churn("churn", q)), ("drone", lambda q: drone("drone", q))]
 
 if __name__ == "__main__":
     blob = bytearray()

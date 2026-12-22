@@ -96,6 +96,7 @@ typedef struct {
     float        pos[3], yaw;
     float        centre, radius;  // of the sphere round it: its height, its size
     uint8_t      shadow;
+    uint8_t      unseen;  // the eye is in it: only its shadow and mirrors show it
 } stage_actor_t;
 
 // The light on the actors. Colours are in the actors' texture
@@ -142,6 +143,15 @@ typedef struct {
     int (*nglints)(void);    // called after sparks(), on the same core; at most 160 show
 } stage_glass_t;
 
+// How the picture is made, for the tour of the effects (`view`)
+enum {
+    STAGE_PICTURE,
+    STAGE_TILES,   // which core drew which tile
+    STAGE_DEPTH,   // near is light
+    STAGE_MIRROR,  // what the glass mirrors, on its own; the rest is dark
+    STAGE_PUDDLE,  // the street's water in pink, in place of what it mirrors
+};
+
 typedef struct {
     stage_cam_t              cam;
     const stage_set_t*      set;
@@ -154,6 +164,7 @@ typedef struct {
     stage_actor_t* const*    actors;
     int                      nactors;
     stage_light_t            light;
+    int                      view;  // STAGE_...: 0 is the picture
     int                      w, h;  // of the picture, its lines without a gap; 0: DEMO_W x DEMO_H, the most
 } stage_frame_t;
 

@@ -17,7 +17,7 @@
 
 // The eight by what tells them apart. N_NEW is the one who arrives: a winter
 // coat, a scarf, a backpack. Nobody is a portrait of anybody.
-enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CAT, BOWL, BUBBLY, CHURN, CREW_COUNT };
+enum { N_NEW, N_BEANIE, N_PHONES, N_TAIL, N_BEARD, N_TALL, N_SHORT, N_BLUE, DOOR, BOTTLE, CAT, BOWL, BUBBLY, CHURN, DRONE, CREW_COUNT };
 #define PEOPLE 8
 // All eight have a bottle of mate in the right hand, hidden until a pose shows
 // it (pose_mate, move_tend). These two drink from it by themselves on a stool
@@ -53,6 +53,10 @@ enum {
 // the ball stuck in the mouth, also moved by hand when it is shot out.
 enum { BUB_ROOT, BUB_CORK, BUB_BONES };
 enum { CH_ROOT, CH_LID, CH_BONES };
+// DRONE: the small FPV drone that the flight's eye is; its nose to +z. Its
+// propellers are bones that turn round y. The eye does not see it, mirrors do.
+enum { DR_ROOT, DR_PROP, DR_BONES = DR_PROP + 4 };
+#define DRONE_ARM 0.1275f
 #define BUBBLY_CORK 0.20f
 #define CHURN_MID   0.165f
 #define CHURN_MOUTH 0.25f

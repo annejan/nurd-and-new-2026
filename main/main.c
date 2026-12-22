@@ -10,7 +10,7 @@
 // Every frame's render time goes to the SD log, 16 to a line, with a summary
 // at the end.
 //
-// autorun.txt beside the story's files (debug builds): line 1 "show" or "probe", line 2
+// autorun.txt beside the story's files (debug builds): line 1 "show", "probe", "fly" or "tour", line 2
 // the seconds. The run then leaves by itself. Without it the story plays
 // once and goes back to the launcher. Esc leaves, the volume keys work.
 
@@ -446,6 +446,7 @@ static bool fly_step(uint32_t ms, bool* land) {
         mouse = true, mx = st.mouse_x, my = st.mouse_y;
         ahead += (float)st.mouse.buttons.button1 - (float)st.mouse.buttons.button2;
         if (st.mouse_pressed & 1 && story_at_arcade()) arcade_start();  // a click on the arcade machine
+        else if (st.mouse_pressed & 1 && story_at_cat()) story_pet(ms);
     }
     if (st.gamepad_seen && st.gamepad.valid) {
         const gamepad_report_t* g = &st.gamepad;
@@ -458,6 +459,8 @@ static bool fly_step(uint32_t ms, bool* land) {
         was.buttons.val = pad_was, pad_was = g->buttons.val;
         *land = g->buttons.start && !was.buttons.start;
         if (g->buttons.a && !was.buttons.a && story_at_arcade()) arcade_start();
+        else if (g->buttons.a && !was.buttons.a && story_at_cat()) story_pet(ms);
+        if (g->buttons.b && !was.buttons.b) story_key(ms, 'b');  // a cork
     }
 #define ONE(v) ((v) < -1 ? -1 : (v) > 1 ? 1 : (v))
     story_fly_move(ms, ONE(ahead), ONE(right), ONE(up), ONE(turn), ONE(look));
@@ -841,6 +844,8 @@ void app_main(void) {
     // Autorun: "show" for `run_s` seconds, or "probe"
     unsigned run_s = 0;
     bool     auto_fly = false;  // autorun "fly": take off at once and steer by itself
+    bool     auto_tour = false, timed = false;  // autorun "tour"
+    uint32_t cork_ms = 0;       // its last cork
 #ifndef NURDNEW_RELEASE
     char what[32];
     if (autorun_read(what, sizeof(what), &run_s)) {
@@ -851,6 +856,8 @@ void app_main(void) {
             leave();
         } else if (strcmp(what, "fly") == 0) {
             auto_fly = true;
+        } else if (strcmp(what, "tour") == 0) {
+            auto_tour = timed = true, run_s = 10;  // after its last step: each step has figures of its own
         } else if (strcmp(what, "show") != 0) {
             ESP_LOGW(TAG, "AUTORUN: unknown '%s'", what);
             run_s = 0;
@@ -920,6 +927,14 @@ void app_main(void) {
                 } else if (code == BSP_INPUT_SCANCODE_E && story_at_arcade()) {
                     arcade_start(), game_ms = 0, steered_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "Plays the arcade machine");
+                } else if (code == BSP_INPUT_SCANCODE_E && story_at_cat()) {
+                    story_pet((uint32_t)(esp_timer_get_time() / 1000)), steered_us = esp_timer_get_time();
+                } else if (code == BSP_INPUT_SCANCODE_T && now_ms > 0 && !arcade_active() && (story_flying() || (!no_fly && !encore_us && nye_was < 3 && now_ms < story_card_ms()))) {
+                    const uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);  // the tour of the effects, from the film too
+                    if (!story_flying()) fly_ended = false, story_fly(1, ms);
+                    story_tour(ms);
+                    go = 0, steered_us = esp_timer_get_time();
+                    ESP_LOGI(TAG, "Tour: step %d", story_touring());
                 } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0 && story_flying()) {
                     land = true;
                 } else if (code == BSP_INPUT_SCANCODE_F && now_ms > 0 && !no_fly) {
@@ -930,8 +945,8 @@ void app_main(void) {
                 } else fly_key(code);
             }
             if (event.type != INPUT_EVENT_TYPE_KEYBOARD || clock_waits) {
-            } else if (story_flying() && (event.args_keyboard.ascii | 32) == 'c') {
-                story_key((uint32_t)(esp_timer_get_time() / 1000), 'c');  // the churn (C for carbid): on the flight's clock
+            } else if (story_flying() && ((event.args_keyboard.ascii | 32) == 'c' || (event.args_keyboard.ascii | 32) == 'b')) {
+                story_key((uint32_t)(esp_timer_get_time() / 1000), event.args_keyboard.ascii | 32);  // the churn (C for carbid) or a cork (B): on the flight's clock
             } else if (nye_was >= 2) {  // New Year's film or party: a rocket or the churn, but no encore and no minute without a key
                 if (event.args_keyboard.ascii > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f') story_key(now_ms, event.args_keyboard.ascii);
             } else if (event.type == INPUT_EVENT_TYPE_KEYBOARD && event.args_keyboard.ascii > 0 && now_ms > 0 && !story_flying() && (event.args_keyboard.ascii | 32) != 'f' &&
@@ -949,6 +964,23 @@ void app_main(void) {
             story_fly(1, (uint32_t)(esp_timer_get_time() / 1000));
             go = GO_W | GO_RIGHT, encore_us = 0, steered_us = esp_timer_get_time();
             ESP_LOGI(TAG, "Takes off (autorun)");
+            cork_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        }
+        if (auto_tour && now_ms > 0) {
+            auto_tour = false;
+            const uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+            story_fly(1, ms), story_tour(ms), steered_us = esp_timer_get_time();
+        }
+        static int step_was;
+        if (timed && story_touring() != step_was) {
+            step_was = story_touring();
+            phase_end(&phase);
+            phase_begin(&phase);
+            ESP_LOGI(TAG, "Tour: step %d", step_was);
+        }
+        if (cork_ms && story_flying() && (uint32_t)(esp_timer_get_time() / 1000) - cork_ms > 1000) {  // and a cork every second
+            cork_ms = (uint32_t)(esp_timer_get_time() / 1000);
+            story_key(cork_ms, 'b');
         }
 
         if (run_s && esp_timer_get_time() - phase.start_us >= (int64_t)run_s * 1000000) {

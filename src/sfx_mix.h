@@ -23,8 +23,8 @@
 // notes a 0.45 s (his mouth). SFX_MARCH: the invaders' four falling notes,
 // one each 0.214 s (half a beat). SFX_SNAP: a bang with a sharper crack and a
 // shorter tail (the ring). SFX_FALL: a whoosh that falls (the willow), size 1
-// about 2.6 s
-enum { SFX_KNOCK = SFX_COUNT, SFX_WAKA, SFX_MARCH, SFX_SNAP, SFX_FALL, SFX_ALL };
+// about 2.6 s. SFX_PURR: a cat, close by, 5 s
+enum { SFX_KNOCK = SFX_COUNT, SFX_WAKA, SFX_MARCH, SFX_SNAP, SFX_FALL, SFX_PURR, SFX_ALL };
 
 // Readies the mixer for `rate` frames a second: voices and queue in PSRAM on
 // the badge (11.3 KB). Before it, sfx_play() does nothing. 0, or -1

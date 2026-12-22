@@ -363,6 +363,23 @@ much . . yes for CARBID". So no cat at the bowl.
   At 70 times: +1.2 ms in the bar shots, +0.4 at midnight, +4.6 for the 5 s
   after a carbide shot.
 
+## The tour of the effects (branch v3.1, 2026-12-22)
+
+After PonyCamp's (its branch `tour`). T starts it from the film (until the
+card) or in the flight; T again is the next step; who steers takes over.
+
+- The steps are a table, `tour[]` in `src/story.c`: seconds, eye, target, what
+  to show (`HOW_...`), two lines of text. 120 s in all.
+- `view` in `stage_frame_t` shows something else in place of the picture: the
+  tiles by core, the depth, only what the glass mirrors, the street's water.
+- Between rooms it cuts, within one it glides (`zone_of`).
+- The house from above is `SET_ALL | SET_NO_ROOF`: 4685 of 8000 triangles.
+- A video: `./desktop/story --fly "t......" --video 30 --from 45.213 --to 165.2`
+  (as many dots as tenths of a second), its sound `--mix-wav` with the same.
+  `--bench --fly t` times each step.
+- Badge: builds, not yet run. "tour" in autorun.txt runs it, and gives figures
+  for each step.
+
 ## Who owns which file
 
 | Part | Files |

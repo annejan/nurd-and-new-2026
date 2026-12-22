@@ -87,6 +87,12 @@ typedef struct {
     float   note_inc[8];
 } chip_t;
 
+// A cat's purr: a soft thud of low noise some 25 times a second, a little
+// faster and louder as it breathes in than out
+typedef struct {
+    float ph, step, env, denv, lo, bp, f, breath, dbreath, amp;
+} purr_t;
+
 typedef struct {
     int      id;  // -1: free
     int32_t  wait, age, len;
@@ -100,6 +106,7 @@ typedef struct {
         tick_t  t;
         knock_t k;
         chip_t  c;
+        purr_t  p;
     } u;
 } voice_t;
 
@@ -252,6 +259,13 @@ static void start(voice_t* v, const req_t* q) {
             w->f = 2 * sinf(TAU / 2 * f0 * hi), w->rf = expf(logf(f1 / f0) * hi / w->rise);
             w->att = 1 - dec2(0.30f), w->amp = 0.9f, w->damp = dec2(0.9f * s);
             v->len = secs(w->rise + 0.06f);
+            break;
+        }
+        case SFX_PURR: {
+            purr_t* p  = &v->u.p;
+            p->step    = hi, p->denv = dec2(0.011f), p->dbreath = hi / 1.5f;
+            p->f       = 2 * sinf(TAU / 2 * 330 * hi);  // high for a cat: the badge's speaker has no lows
+            v->len     = secs(5.0f);
             break;
         }
         case SFX_CRACKLE:
@@ -447,6 +461,31 @@ static void ticks(voice_t* v, int32_t* out, int n) {
     v->u.t = t, v->rng = r, v->cl = cl, v->cr = cr, v->level = v->gain * (t.p * 75 + t.pop + t.body + t.click);
 }
 
+// The same: n points at half the rate
+static void purr(voice_t* v, int32_t* out, int n) {
+    purr_t        p  = v->u.p;
+    const float   gl = v->gl, gr = v->gr, el = 0, er = 0;
+    int32_t       age = v->age, cl = v->cl, cr = v->cr;
+    uint32_t      r   = v->rng;
+    const float   in  = 1.0f / (float)secs(0.35f);
+    for (int i = 0; i < n; i++, age += HALF) {
+        const int32_t left = v->len - age, end = age < left ? age : left;
+        const float   soft = end <= 0 ? 0 : end < secs(0.35f) ? end * in : 1;
+        p.breath += p.dbreath;
+        if (p.breath >= 2) p.breath -= 2;
+        const int   inhale = p.breath < 1;
+        const float u = inhale ? p.breath : p.breath - 1, swell = 4 * u * (1 - u);  // between two breaths it is nearly still
+        p.ph += (inhale ? 27.0f : 23.0f) * p.step;
+        if (p.ph >= 1) p.ph -= 1, p.env = 1, p.amp = (0.25f + 0.75f * swell) * (inhale ? 1.0f : 0.75f);
+        p.lo += p.f * p.bp;
+        p.bp += p.f * (noise(&r) * p.env * p.amp - p.lo - 0.9f * p.bp);
+        p.env *= p.denv;
+        POINT(6.0f * soft * p.bp, 0);
+    }
+    if (p.env < 1e-5f) p.env = 0;
+    v->u.p = p, v->rng = r, v->cl = cl, v->cr = cr, v->level = v->gain * 0.4f;
+}
+
 static void knock(voice_t* v, int32_t* out, int n) {
     knock_t     k  = v->u.k;
     const float gl = v->gl, gr = v->gr, el = 0, er = 0;
@@ -537,6 +576,7 @@ static void render(void) {
                     bangs = young > bangs ? young : bangs;
                 }
                 break;
+            case SFX_PURR:
             case SFX_FALL:
             case SFX_ROCKET:
             case SFX_CRACKLE:
@@ -544,6 +584,7 @@ static void render(void) {
                 const int k0 = (skip + HALF - 1) / HALF > 1 ? (skip + HALF - 1) / HALF : 1, last = (n - 1) / HALF + 1;
                 S.half[0] += v->cl, S.half[1] += v->cr;
                 if (v->id == SFX_ROCKET || v->id == SFX_FALL) whistle(v, S.half + 2 * k0, last - k0 + 1);
+                else if (v->id == SFX_PURR) purr(v, S.half + 2 * k0, last - k0 + 1);
                 else ticks(v, S.half + 2 * k0, last - k0 + 1);
                 v->age += m, half = 1;
                 break;
