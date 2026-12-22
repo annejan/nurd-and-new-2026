@@ -377,8 +377,13 @@ card) or in the flight; T again is the next step; who steers takes over.
 - A video: `./desktop/story --fly "t......" --video 30 --from 45.213 --to 165.2`
   (as many dots as tenths of a second), its sound `--mix-wav` with the same.
   `--bench --fly t` times each step.
-- Badge: builds, not yet run. "tour" in autorun.txt runs it, and gives figures
-  for each step.
+- On the badge (2026-12-22, debug build): the whole tour, 0 underruns, 0 sounds
+  dropped. Slowest is the depth, 24.6 fps; the window 25.8 to 28.4, the bar 28,
+  the street 30 to 37, the fireworks and the carbide 42 to 46, the house from
+  above 28.4. Internal RAM while flying: 16.7 KB free. "tour" in autorun.txt
+  runs it, and gives figures for each step.
+- Released as 3.2.0, revision 9: 3.1.0, revision 8, in the store is only the
+  light behind the keyboard.
 
 ## Who owns which file
 
