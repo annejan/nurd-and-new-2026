@@ -733,7 +733,7 @@ static void actor_item(core_t* k, const stage_actor_t* a, const float* glass, in
     float                mid[3]  = {a->pos[0], a->pos[1] + a->centre, a->pos[2]};
     if (glass) mid[ax] = 2 * *glass - mid[ax];
     float                z;
-    const int            seen = in_sight(mid, a->radius, &z);
+    const int            seen = (glass || !a->unseen) && in_sight(mid, a->radius, &z);
     const int            dark = S.f->set->shadow > 0.02f && a->shadow && !glass && !dim;
     if (!seen && !dark) return;
 
@@ -1442,6 +1442,7 @@ static HOT wet_t wet_at(float px, float py) {
 
 static HOT void wet_street(int xa, int xb) {
     const uint32_t sky = (S.wet->sky | (uint32_t)S.wet->sky << 16) & NIGHT;
+    const int      pink = S.f->view == STAGE_PUDDLE;
     for (int y = 0; y < S.h; y++) {
         const uint8_t* bits = S.ground[y >> 1];
         uint16_t*      out  = S.fb + y * S.w;
@@ -1459,12 +1460,14 @@ static HOT void wet_street(int xa, int xb) {
             const int32_t mx = known ? (int32_t)((z.sx - a.sx) * 4096) : 0, my = known ? (int32_t)((z.sy - a.sy) * 4096) : 0, mk = (int32_t)((z.k - a.k) * 4096);
             for (int i = 0; i < n; i++, sx += mx, sy += my, kk += mk) {
                 if (!(b >> (i >> 1) & 1)) continue;
-                const uint32_t k = (uint32_t)(kk + (S.dots[y & 3][(x + i) & 3].dk << 10)) >> 16;
+                uint32_t k = (uint32_t)(kk + (S.dots[y & 3][(x + i) & 3].dk << 10)) >> 16;
                 if (k == 0 || k > 31) continue;
+                if (pink) k = k > 8 ? 31 : k * 4;
                 // a rough mirror: each pixel looks a little up or down
                 const int      ty = (sy >> 16) + (((i * 5 + y * 3) & 7) - 3), tx = sx >> 16;
                 uint32_t       c  = sky;
                 if (known && ty >= 0 && ty < S.h && tx >= 0 && tx < S.w) c = S.fb[ty * S.w + tx], c = (c | c << 16) & NIGHT;
+                if (pink) c = (0xF81Fu | 0xF81Fu << 16) & NIGHT;
                 const uint32_t p = (out[x + i] | (uint32_t)out[x + i] << 16) & NIGHT, o = ((p * (32 - k) + c * k) >> 5) & NIGHT;
                 out[x + i]       = (uint16_t)(o | o >> 16);
             }
@@ -1474,6 +1477,38 @@ static HOT void wet_street(int xa, int xb) {
 }
 
 // ---------------------------------------------------------------- the tiles
+
+// For the tour of the effects: something else in place of the tile's picture
+static HOT void draw_view(core_t* k, int view, int tile, int tw, int th, int panes) {
+    static uint8_t owner[TILES], age[TILES];
+    if (view == STAGE_TILES) {  // who draws a tile changes with each picture: too fast to see
+        if (age[tile]++ % 20 == 0) owner[tile] = (uint8_t)(k - S.core);
+        const uint32_t tint = owner[tile] ? 0x2C7F : 0xFC80, q = (tint | tint << 16) & NIGHT;
+        for (int y = 0; y < th; y++)
+            for (int x = 0; x < tw; x++) {
+                uint16_t*      c = &k->colour[y * TILE_W + x];
+                const uint32_t p = (*c | (uint32_t)*c << 16) & NIGHT, o = ((p * 22 + q * 10) >> 5) & NIGHT;
+                *c = x == 0 || y == 0 ? 0 : (uint16_t)(o | o >> 16);
+            }
+    } else if (view == STAGE_DEPTH) {
+        for (int y = 0; y < th; y++)
+            for (int x = 0; x < tw; x++) {
+                const uint32_t z = (uint32_t)k->depth[y * TILE_W + x];  // 2^28 is one metre, 2^23 is 32
+                int            g = 0;
+                if (z >= 3u << 22) {
+                    const int e = 31 - __builtin_clz(z);
+                    g           = (e - 23) * 16 + (int)(z >> (e - 4) & 15) - 7;
+                    g           = g > 63 ? 63 : g < 2 ? 2 : g;
+                }
+                k->colour[y * TILE_W + x] = (uint16_t)(g >> 1 << 11 | g << 5 | g >> 1);
+            }
+    } else if (view == STAGE_MIRROR) {
+        for (int i = 0; i < TILE_W * TILE_H; i++) {
+            const int32_t z = panes ? k->gdepth[i] : NO_GLASS;
+            k->colour[i]    = z == NO_GLASS ? (uint16_t)(k->colour[i] >> 3 & 0x18E3) : z == 0 ? 0x0006 : k->gcolour[i];
+        }
+    }
+}
 
 static HOT void draw_tiles(core_t* k) {
     for (;;) {
@@ -1525,6 +1560,7 @@ static HOT void draw_tiles(core_t* k) {
         int panes = 0;
         for (int c = 0; S.glass && c < CORES; c++) panes += S.core[c].count[tile * CLASSES + PANES];
         if (panes) draw_glass(k, tile, tx0, ty0);
+        if (S.f->view) draw_view(k, S.f->view, tile, tw, th, panes);
         if (S.wet) find_ground(k, tx0, ty0, tw, th);
         // For the pond: where it begins, and what stands before it
         uint8_t* top = S.top[tile];

@@ -270,7 +270,10 @@ static int write_wav(const char* path, int with_music, float from, float to, con
         if (flight) {  // a letter for each 0.1 s, as --fly: z down, c the churn on its first picture
             const uint32_t slot = (ms - fly_ms) / 100;
             const char     c    = flight[slot % strlen(flight)];
-            if (c == 'c' && (ms == fly_ms || (ms - 20 - fly_ms) / 100 != slot)) story_key(ms, 'c');
+            const int  first = ms == fly_ms || (ms - 20 - fly_ms) / 100 != slot;
+            if ((c == 'c' || c == 'b') && first) story_key(ms, c);
+            if (c == 'e' && first) story_pet(ms);
+            if (c == 't' && first) story_tour(ms);
             story_fly_move(ms, (c == 'w') - (c == 's'), (c == 'd') - (c == 'a'), (c == ' ') - (c == 'z'), (c == 'r') - (c == 'l'), (c == 'u') - (c == 'n'));
         }
         story_render(fb, ms);
@@ -442,11 +445,13 @@ int main(int argc, char** argv) {
 
     if (shot != NULL) {
         press(keys, at);
-        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space up, z down, l and r turn, u and n look, c the churn
+        if (flight != NULL) {  // --fly: a letter for each 0.1 s: wasd, space up, z down, l and r turn, u and n look, c the churn, b a cork, e pets the cat
             uint32_t ms = 1000;
             story_fly(1, ms);
             for (const char* f = flight; *f; f++, story_render(fb, ms)) {
-                if (*f == 'c') story_key(ms, 'c');
+                if (*f == 'c' || *f == 'b') story_key(ms, *f);
+                if (*f == 'e') story_pet(ms);
+                if (*f == 't') story_tour(ms);
                 for (int i = 0; i < 4; i++) ms += 25, story_fly_move(ms, (*f == 'w') - (*f == 's'), (*f == 'd') - (*f == 'a'), (*f == ' ') - (*f == 'z'), (*f == 'r') - (*f == 'l'), (*f == 'u') - (*f == 'n'));
             }
             at = ms / 1000.0f;
@@ -477,6 +482,26 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (fps > 0 && flight != NULL) {  // --video --fly: the flight's letters, as --sfx-wav --fly has them
+        static uint8_t rgb[OV_W * OV_H * 3];
+        const uint32_t start = (uint32_t)(from * 1000 + 0.5f);
+        int            slot = -1;
+        story_fly(1, start);
+        for (int n = 0; from + n / fps < to; n++) {
+            const uint32_t ms = start + (uint32_t)(n * 1000 / fps);
+            const int      now = (int)(ms - start) / 100;
+            const char     c = flight[now % strlen(flight)];
+            if (now != slot && (c == 'c' || c == 'b')) story_key(ms, c);
+            if (now != slot && c == 'e') story_pet(ms);
+            if (now != slot && c == 't') story_tour(ms);
+            slot = now;
+            story_fly_move(ms, (c == 'w') - (c == 's'), (c == 'd') - (c == 'a'), (c == ' ') - (c == 'z'), (c == 'r') - (c == 'l'), (c == 'u') - (c == 'n'));
+            picture(ms / 1000.0f);
+            to_rgb(rgb);
+            if (fwrite(rgb, 1, sizeof(rgb), stdout) != sizeof(rgb)) return 1;
+        }
+        return 0;
+    }
     if (fps > 0) {
         for (int f = 0;; f++) {
             const float t = from + f / fps;
@@ -485,6 +510,25 @@ int main(int argc, char** argv) {
             to_rgb(rgb);
             if (fwrite(rgb, 1, sizeof(rgb), stdout) != sizeof(rgb)) return 1;
         }
+    }
+    if (do_bench && flight != NULL) {  // --bench --fly t: how long each step of the tour takes to draw
+        uint32_t ms = 1000, n = 0;
+        double   sum = 0, most = 0;
+        int      was = 1;
+        story_fly(1, ms), story_tour(ms);
+        do {
+            ms += 33, story_fly_move(ms, 0, 0, 0, 0, 0);
+            if (story_touring() != was) printf("step %2d: %.3f ms, at most %.3f\n", was, sum / n, most), was = story_touring(), sum = most = n = 0;
+            double best = 1e9;
+            for (int i = 0; i < 3; i++) {
+                const uint64_t a = clock_us();
+                story_render(fb, ms);
+                const double d = (clock_us() - a) / 1000.0;
+                best = d < best ? d : best;
+            }
+            sum += best, n++, most = best > most ? best : most;
+        } while (was);
+        return 0;
     }
     if (do_bench) {
         press(keys, to);  // --keys: all of them first, so that the encore is timed (from 155 s on)
@@ -534,6 +578,11 @@ int main(int argc, char** argv) {
                 return 0;
             } else if (story_at_arcade() && ((e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_e && !e.key.repeat) || e.type == SDL_MOUSEBUTTONDOWN)) {
                 arcade_start(), game_ms = SDL_GetTicks();
+            } else if (story_at_cat() && ((e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_e && !e.key.repeat) || e.type == SDL_MOUSEBUTTONDOWN)) {
+                story_pet(SDL_GetTicks());
+            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_t && !e.key.repeat && (story_flying() || (!encore && now_s * 1000 < story_card_ms()))) {
+                if (!story_flying()) story_fly(1, SDL_GetTicks()), SDL_SetRelativeMouseMode(SDL_TRUE);
+                story_tour(SDL_GetTicks());  // the tour of the effects
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_f && !e.key.repeat) {
                 const int landing = story_flying();
                 story_fly(!landing, SDL_GetTicks());
@@ -544,8 +593,8 @@ int main(int argc, char** argv) {
                 SDL_SetRelativeMouseMode(story_flying() ? SDL_TRUE : SDL_FALSE);
             } else if (e.type == SDL_MOUSEMOTION && story_flying()) {
                 story_fly_look(e.motion.xrel * 0.0022f, e.motion.yrel * -0.0022f);
-            } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_c && !e.key.repeat && story_flying()) {
-                story_key(SDL_GetTicks(), 'c');  // the churn, also in the flight
+            } else if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_c || e.key.keysym.sym == SDLK_b) && !e.key.repeat && story_flying()) {
+                story_key(SDL_GetTicks(), e.key.keysym.sym);  // the churn, also in the flight; a cork
             } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym < 128 && badge && !story_flying()) {
                 if (!encore && story_key((uint32_t)(now_s * 1000), e.key.keysym.sym)) encore = now_s - SDL_GetTicks() / 1000.0f;
                 else if (encore) story_key((uint32_t)(now_s * 1000), e.key.keysym.sym);

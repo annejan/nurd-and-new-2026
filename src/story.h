@@ -51,6 +51,14 @@ void story_fly_move(uint32_t t_ms, float ahead, float right, float up, float tur
 // and arcade_start() (src/arcade.h) plays its game. While it plays,
 // story_render() draws the game and story_leds() its lights
 int story_at_arcade(void);
+// The same near the cat on the bar: "E: pet the cat" shows, and
+// story_pet() pets it, at the time of the flight's clock
+int  story_at_cat(void);
+void story_pet(uint32_t t_ms);
+// Flying: a tour of how the effects work starts, or goes to its next step. Who
+// steers takes over. story_touring(): the step, from 1, or 0
+void story_tour(uint32_t t_ms);
+int  story_touring(void);
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);

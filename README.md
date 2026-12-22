@@ -32,6 +32,17 @@ Watch it live on the badge: <https://youtu.be/-QjLJ6drFfU>
   800x480 panel and puts the words on top at full resolution.
 - A song made with ACE-Step 1.5, streamed from the SD card (IMA ADPCM).
 
+## New in 3.1
+
+- Three of the crowd light sparklers after midnight.
+- In the flight (F) you are a small FPV drone: the windows, the desk screens
+  and the arcade machine mirror you.
+- B shoots a cork from the drone. It bounces, and who is hit says hello. After
+  the film, B opens another bottle of bubbly.
+- The cat sits on the bar. Go to it and press E.
+- Press T, in the film or in the flight, for a tour of how the effects work.
+  T again is the next step. Steer, and you fly on from there.
+
 ## New in 3.0.0
 
 - On New Year's Eve, start it between 23:30 and midnight. The badge gets the
