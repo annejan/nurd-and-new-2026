@@ -209,7 +209,8 @@ in a copy.
   (`draw_glass`, `sheen`), shadows behind the curtain (`behind`), a wet street
   worked out on the finished picture (`wet_street`), snow (`src/story.c`),
   screens that move (`set_screens`, `src/set.c`), the space's cat (`CAT`,
-  `move_cat_*`), the six LEDs (`story_leds`), and the encore after the card,
+  `move_cat_*`), the six LEDs (`story_leds`) and the light behind the keyboard
+  (`story_keylight`, not yet seen on the badge), and the encore after the card,
   where each key is a rocket (`story_key`). At most 16 pictures over the
   scene: the card with its badge extras uses all 16.
 - The hidden flight (2.2.0): F at any time (from 3.0.0 Z flies down; C is the carbide), `story_fly()`. The eye stays in
@@ -352,7 +353,7 @@ much . . yes for CARBID". So no cat at the bowl.
   while flying; `main/main.c` passes it): a flash that lights the street and
   blooms, 14 particles of smoke that roll and hang 9 s, the ball bounces 18 m
   down the street, the picture shakes for a second, the LEDs go white then
-  orange, `SFX_CARBIDE`. Again after `CARB_RELOAD` (3 s). In the encore the
+  orange, the keyboard flashes and glows on, `SFX_CARBIDE`. Again after `CARB_RELOAD` (3 s). In the encore the
   camera looks down at it for 5 s, the ground being at the picture's edge.
 - The smoke and the foam take their particles from the snow, not from the
   fireworks: `snow(t, less)`.

@@ -2356,6 +2356,9 @@ static void led_hue(uint8_t to[3], float h, float k) {
     h -= floorf(h);
     led(to, k * clampf(fabsf(h * 6 - 3) - 1, 0, 1), k * clampf(2 - fabsf(h * 6 - 2), 0, 1), k * clampf(2 - fabsf(h * 6 - 4), 0, 1));
 }
+static float carb_glow(float a, float phase) {  // the churn's glow after the flash: it flickers and dies
+    return (1 - smooth(1.6f, 3.2f, a)) * (0.5f + 0.5f * expf(-a * 1.5f)) * (0.85f + 0.15f * sinf(a * 23 + phase));
+}
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     const float t = t_ms / 1000.0f, dark = N.fade;
     if (arcade_active()) {
@@ -2375,7 +2378,7 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
     for (int i = 0; i < 6; i++) {
         uint8_t* o = rgb[i];
         if (carb_age >= 0 && carb_age < 3.2f) {  // the churn: all white, then an orange glow that dies
-            const float a = carb_age, w = expf(-a * 10), k = (1 - smooth(1.6f, 3.2f, a)) * (0.5f + 0.5f * expf(-a * 1.5f)) * (0.85f + 0.15f * sinf(a * 23 + i * 1.7f));
+            const float w = expf(-carb_age * 10), k = carb_glow(carb_age, i * 1.7f);
             led(o, w + k, w + 0.36f * k, w + 0.05f * k);
         } else if ((fly.on && N.outside) || (!fly.on && play.on) || (!fly.on && t >= T_MIDNIGHT && t < B(80.5f))) {  // the sky's light, each a little of its own
             const float own = 0.55f + 0.45f * sinf(N.ft * 9 + i * 2.1f), k = minf(1, N.flash * 1.3f) * own;
@@ -2402,6 +2405,20 @@ void story_leds(uint32_t t_ms, uint8_t rgb[6][3]) {
         } else if (t >= B(41) && t < B(47)) led(o, 0.02f, 0.02f, 0.08f + 0.05f * sinf(t * 1.6f));  // they sleep
         else led_hue(o, i / 6.0f + floorf(N.b) / 3, 0.25f + 0.6f * N.kick);  // the bar's rainbow, on the beat
     }
+}
+
+uint8_t story_keylight(const uint8_t rgb[6][3]) {
+    int most = 0;  // as bright as the brightest LED: the knocks, the beat, the countdown, the fireworks, the game's flashes
+    for (int i = 0; i < 18; i++) most = rgb[i / 3][i % 3] > most ? rgb[i / 3][i % 3] : most;
+    float     k    = most / 255.0f;
+    const int game = arcade_active();
+    if (!game && !waiting) {
+        if (carb_age >= 0 && carb_age < 3.2f) k = maxf(expf(-maxf(carb_age - 0.1f, 0) * 10), 0.4f * carb_glow(carb_age, 0));  // one colour only: the flash must stand out by its light, and last long enough for a slow bus to show it
+        else if (fly.on && fly.near_arcade && !N.outside) k = 0.25f + 0.6f * N.kick;  // there one LED is always at its brightest
+        else if (!fly.on && !play.on && N.t >= T_CARD) k = (0.15f + 0.45f * N.kick) * N.fade;  // "Press a key!"
+    }
+    if (game || fly.on || play.on) k = maxf(k, 0.15f);  // the keys are played: they can be found in the dark
+    return (uint8_t)(clampf(k, 0, 1) * 100 + 0.5f);
 }
 
 void story_wait_ms(uint32_t ms_left) {

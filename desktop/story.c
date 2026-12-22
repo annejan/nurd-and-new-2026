@@ -122,7 +122,7 @@ static void enlarge(void) {
         }
 }
 
-static int  badge;  // as on the badge: the days to go, the hints, the LEDs
+static int  badge;  // as on the badge: the days to go, the hints, the LEDs, the keyboard's light
 static void picture(float t) {
     const uint32_t ms = (uint32_t)(t * 1000 + 0.5f);
     ov.count = 0;
@@ -136,12 +136,15 @@ static void picture(float t) {
     }
     enlarge();
     overlay_composite(NULL, &ov, panel);
-    if (badge) {  // its six LEDs, along the top
+    if (badge) {  // its six LEDs, along the top, and under them the light behind the keyboard
         uint8_t rgb[6][3];
         story_leds(ms, rgb);
         for (int i = 0; i < 6; i++)
             for (int y = 0; y < 14; y++)
                 for (int x = 0; x < 40; x++) panel[y * OV_W + 250 + i * 50 + x] = (uint16_t)(rgb[i][0] >> 3 << 11 | rgb[i][1] >> 2 << 5 | rgb[i][2] >> 3);
+        const int k = story_keylight(rgb) * 31 / 100;
+        for (int y = 18; y < 24; y++)
+            for (int x = 250; x < 540; x++) panel[y * OV_W + x] = (uint16_t)(k << 11 | k << 6 | k);
     }
 }
 // --keys: pressed one after the other from 155 s on, every 0.3 s

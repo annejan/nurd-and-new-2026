@@ -89,16 +89,22 @@ static esp_err_t mount_sd_card(void) {
 static bool audio_on;
 static uint32_t sfx_us, sfx_frames, sfx_worst_us, sfx_second_us, sfx_second_frames;  // what the sound effects cost (fill_or_silence)
 
-// The six LEDs, 25 times a second from a task of its own: they hang on a slow
-// bus, which a picture must not wait for
+// The six LEDs and the light behind the keyboard, 25 times a second from a task
+// of its own: they hang on a slow bus, which a picture must not wait for
 static volatile uint32_t leds_ms;  // the story's time for them, 0: off
 static uint8_t           leds_rgb[6][3];
+static volatile uint8_t  leds_keys;  // the keyboard's, 0 to 100
 static volatile bool     leds_on;
 static void leds_task(void* arg) {
     (void)arg;
     uint8_t shown[18] = {1};
+    uint8_t own       = 0;  // the keyboard's light as the launcher had it: back to that at the end
+    const bool have_keys = bsp_input_get_backlight_brightness(&own) == ESP_OK;
+    uint8_t keys_shown = own;
     bsp_led_set_mode(false);
     while (leds_on) {
+        const uint8_t keys = leds_keys;
+        if (have_keys && keys != keys_shown && bsp_input_set_backlight_brightness(keys) == ESP_OK) keys_shown = keys;
         uint8_t now[18];
         memcpy(now, leds_rgb, sizeof(now));  // torn now and then: nobody sees it
         if (memcmp(now, shown, sizeof(now)) != 0) {
@@ -110,6 +116,7 @@ static void leds_task(void* arg) {
     }
     bsp_led_clear();
     bsp_led_set_mode(true);  // the launcher's again
+    if (have_keys) bsp_input_set_backlight_brightness(own);
     leds_ms = 0;
     vTaskDeleteWithCaps(NULL);  // its stack is in PSRAM
 }
@@ -1010,6 +1017,7 @@ void app_main(void) {
         }
         story_render(pic, t_ms);
         story_leds(t_ms, leds_rgb);
+        leds_keys = story_keylight(leds_rgb);
         if (volume_us && t0 - volume_us < 1500000) show_volume(pic, tpk_audio_get_volume());
         ov_frame_t* ov = ppa_overlay_frame(pic);
         if (ov != NULL) {
