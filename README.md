@@ -21,8 +21,8 @@ Watch it live on the badge: <https://youtu.be/-QjLJ6drFfU>
   opinion on the new year.
 - Windows that mirror who knocks on them, a wet street, snow, screens that
   move, an arcade game that plays itself.
-- The badge's six LEDs play along: the knocks, the rainbow bar, the countdown,
-  the fireworks.
+- The badge's six LEDs and the light behind its keyboard play along: the
+  knocks, the rainbow bar, the countdown, the fireworks, the carbide.
 - The card counts the days that are left. Press keys there: every key is a
   rocket. C: carbid. On New Year's Eve start it after 23:30: every badge
   counts down to the real midnight together.
@@ -61,7 +61,7 @@ The desktop (SDL2), same C code:
 
     make -C desktop
     ./desktop/story               # Esc quits
-    ./desktop/story --badge       # with the LEDs, the days to go and the rockets
+    ./desktop/story --badge       # with the LEDs, the keyboard's light, the days to go and the rockets
     ./desktop/story --bench
     ./desktop/story --shot 155 card.ppm
 

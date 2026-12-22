@@ -54,6 +54,9 @@ int story_at_arcade(void);
 // The badge's six LEDs at this time: the bar, the knocks, the countdown, the
 // fireworks. Call it after story_render() of the same time
 void story_leds(uint32_t t_ms, uint8_t rgb[6][3]);
+// The light behind the keyboard, 0 to 100, to go with what story_leds() just
+// gave: the carbide's flash, the fireworks, the beat; "Press a key!" on the card
+uint8_t story_keylight(const uint8_t rgb[6][3]);
 // New Year's Eve: before the film starts, so that its countdown ends at the
 // real midnight. While ms_left > 0 (to midnight, from the wall clock),
 // story_render() shows the street at night, story_overlay() a clock that
