@@ -446,7 +446,7 @@ static void shadow_of(int who, float from, float to, float t0, float t) {
 }
 static void who_nobody(float t) {
     leaf();
-    shadow_of(N_TALL, -3.8f, 2.4f, T_TITLE + 0.8f, t);
+    shadow_of(N_TALL, -4.7f, 3.4f, T_TITLE + 0.8f - 0.9f / speed_of(N_TALL), t);  // from behind the bricks to behind the plaster
 }
 
 // ---- The space
@@ -1082,7 +1082,7 @@ static const shot_t shots[] = {
     {B(83), who_yolo, KEYS(K(0, 2.6f, 1.45f, 3.6f, -0.2f, 1.25f, 3.1f, 1.0f), K(1, 2.3f, 1.4f, 3.6f, -0.2f, 1.25f, 3.1f, 1.0f)), L_PARTY, 0},
     {B(84), who_yolo_all, KEYS(K(0, 4.3f, 1.7f, 3.35f, 2.2f, 1.2f, 5.4f, 0.9f), K(1, 3.9f, 1.6f, 3.35f, 2.2f, 1.25f, 5.4f, 0.95f)), L_PARTY, SMALL},
     // ---- the card
-    {T_CARD, who_card, KEYS(K(0, 4.85f, 1.45f, -3.85f, 2.0f, 1.70f, -1.5f, 0.88f), K(1, 4.55f, 1.45f, -3.35f, 1.95f, 1.70f, -1.4f, 0.86f)), L_CARD, STEADY},
+    {T_CARD, who_card, KEYS(K(0, 4.85f, 1.45f, -3.85f, 2.0f, 1.70f, -1.5f, 0.88f), K(1, 4.55f, 1.45f, -3.35f, 1.95f, 1.70f, -1.4f, 0.86f)), L_CARD, STEADY | SMALL},
 };
 // The hidden one: the camera is in your hands
 static const shot_t flying = {0, who_fly, KEYS(K(0, 0, 0, 0, 0, 0, 1, 0.85f), K(1, 0, 0, 0, 0, 0, 1, 0.85f)), L_PARTY, SMALL};
@@ -2563,7 +2563,7 @@ static void shoot_cork(void) {
 static void cork_sound(const float p[3], float gain, float size) {
     float g, pan;
     heard_here(p, gain, &g, &pan);
-    sfx_play_ex(SFX_KNOCK, 0, g, pan, size, (uint32_t)(p[0] * 1000) ^ (uint32_t)cork_next);
+    sfx_play_ex(SFX_KNOCK, 0, g, pan, size, (uint32_t)(int32_t)(p[0] * 1000) ^ (uint32_t)cork_next);
 }
 static void step_corks(float dt) {
     for (int i = 0; i < CREW_COUNT; i++) hit_k[i] = maxf(0, hit_k[i] - dt * 0.6f);

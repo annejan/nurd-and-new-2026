@@ -385,6 +385,21 @@ card) or in the flight; T again is the next step; who steers takes over.
 - Released as 3.2.0, revision 9: 3.1.0, revision 8, in the store is only the
   light behind the keyboard.
 
+## 3.2.1 (2026-12-23)
+
+- The shadow behind the curtain (`shadow_of`) came and went inside the window,
+  at 6.6 and 11.5 s: his walk was too short. Now from behind the bricks to
+  behind the plaster.
+- The end card is drawn at 320x192: 50.5 to 39.7 ms a picture on the badge.
+- New Year's Eve rehearsed on the badge with the released 3.2.0 and `nye.txt`
+  (240 s): the restart, the clock, the film, midnight, the party. The badge
+  remembers a test midnight for an hour: `nye.txt` with 99999999 ends it.
+- Random keys on the desktop for hours of film, flight, arcade and New Year's
+  Eve, with ASan and UBSan: no memory errors. UBSan reports the wrapping sums of
+  the planes in `src/stage.c`; they cancel out.
+- `NURDNEW_RELEASE` is not defined by any build: release builds read
+  `autorun.txt` and `nye.txt` too.
+
 ## Who owns which file
 
 | Part | Files |
